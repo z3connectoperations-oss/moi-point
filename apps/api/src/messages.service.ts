@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { cfg } from './config';
+import { cfg, msg91On } from './config';
 import { PrismaService, Tx } from './prisma.service';
 import { StreamService } from './stream.service';
 
@@ -46,6 +46,26 @@ class WebhookProvider implements MessageProvider {
   }
 }
 
+/**
+ * Sends only the one-time codes, through MSG91's OTP service. The code is made and checked here, so MSG91 just delivers it.
+ * Its template must hold ##OTP##. MSG91 reports some errors with status 200, so the answer's own type is what counts.
+ */
+class Msg91CodeProvider implements MessageProvider {
+  name = 'msg91';
+  async send(m: OutMessage) {
+    const q = new URLSearchParams({ template_id: cfg.msg91.templateId, mobile: `91${m.to.slice(-10)}`, otp: String(m.vars?.otp || ''), otp_expiry: '10', realTimeResponse: '1' });
+    const res = await fetch(`${cfg.msg91.url}?${q}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authkey: cfg.msg91.authKey },
+      body: '{}',
+      signal: AbortSignal.timeout(15000),
+    });
+    const body: any = await res.json().catch(() => ({}));
+    if (!res.ok || body.type !== 'success') throw new Error(`MSG91: ${body.message || `answered ${res.status}`}`);
+    return { ref: body.request_id || m.id };
+  }
+}
+
 /** A provider outage should not lose a receipt, so sending keeps trying for this long. OTP codes expire at the same moment. */
 const KEEP_TRYING_MS = 10 * 60 * 1000;
 /** Leaves first attempts alone, so a retry never races a send that has only just started. */
@@ -58,6 +78,7 @@ const PLAT_KIND: Record<string, string> = { M1: 'signup-otp', M2: 'reset-otp', M
 export class MessagesService {
   private log = new Logger('Messages');
   private provider: MessageProvider = cfg.messageProvider === 'webhook' ? new WebhookProvider() : new DevProvider();
+  private codes: MessageProvider | null = msg91On() ? new Msg91CodeProvider() : null;
   private sending = new Set<string>();
 
   constructor(private prisma: PrismaService, private stream: StreamService) {}
@@ -108,15 +129,16 @@ export class MessagesService {
     try {
       const m = await this.prisma.message.findUnique({ where: { id } });
       if (!m || m.status !== 'queued') return;
+      const via = this.codes && m.channel === 'SMS' && (m.vars as any)?.otp ? this.codes : this.provider;
       try {
-        const { ref } = await this.provider.send({ id: m.id, trigger: m.trigger, channel: m.channel, to: m.to, text: m.text, vars: m.vars, media: m.media });
-        await this.prisma.message.update({ where: { id }, data: { status: 'sent', sentAt: new Date(), provider: this.provider.name, providerRef: ref || null, error: null } });
+        const { ref } = await via.send({ id: m.id, trigger: m.trigger, channel: m.channel, to: m.to, text: m.text, vars: m.vars, media: m.media });
+        await this.prisma.message.update({ where: { id }, data: { status: 'sent', sentAt: new Date(), provider: via.name, providerRef: ref || null, error: null } });
       } catch (e: any) {
         if (Date.now() - m.createdAt.getTime() >= KEEP_TRYING_MS) await this.setStatus(id, 'failed', e.message);
         else await this.prisma.message.update({ where: { id }, data: { error: e.message } });
         return;
       }
-      if (this.provider.name === 'dev') this.simulateDelivery(id, m.channel);
+      if (via.name === 'dev') this.simulateDelivery(id, m.channel);
     } finally {
       this.sending.delete(id);
     }

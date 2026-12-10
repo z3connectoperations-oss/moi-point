@@ -41,23 +41,24 @@ document.addEventListener('submit',async e=>{const f=e.target.closest&&e.target.
 /* ---------- helper logins: show if the email is free, suggest a strong password, show its strength ---------- */
 const PWW=['Mango','Lotus','Peacock','Jasmine','Tiger','Rainbow','Coconut','Temple','River','Sunrise','Banyan','Kolam','Veena','Thoran'];
 const rnd=n=>{try{const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]%n}catch(_){return Math.floor(Math.random()*n)}};
-const pwGen=()=>PWW[rnd(PWW.length)]+'@#$%&*'[rnd(6)]+String(1000+rnd(9000))+PWW[rnd(PWW.length)].slice(0,2).toLowerCase();
+/* easy to read out and type on a phone: a word, four digits and three letters that are never mixed up */
+const pwGen=()=>PWW[rnd(PWW.length)]+String(1000+rnd(9000))+Array.from({length:3},()=>'abcdefghjkmnpqrstuvwxyz'[rnd(23)]).join('');
 function pwScore(p){p=String(p||'');let s=0;if(p.length>=8)s++;if(p.length>=11)s++;if(/[a-z]/.test(p)&&/[A-Z]/.test(p))s++;if(/\d/.test(p))s++;if(/[^A-Za-z0-9]/.test(p))s++;if(/^(.)\1+$/.test(p)||/^(12345|password|qwerty|abc123)/i.test(p))s=Math.min(s,1);return s}
 const PWLV=s=>s<=1?['weak','Weak · easy to guess']:s<=3?['fair','Fair · add a capital letter or a symbol']:['strong','Strong password'];
 const PWSEL='#u_pw,[id^="t_pw"],#ue_pw';
 function pwDecor(){document.querySelectorAll(PWSEL).forEach(i=>{if(i.dataset.pwx||!/^(u_pw|t_pw\d+|ue_pw)$/.test(i.id))return;i.dataset.pwx='1';const fl=i.closest('.field');if(!fl)return;
-  fl.insertAdjacentHTML('beforeend',`<div class="pwx"><div class="pwm" data-pwm="${i.id}"><i></i><span>Use 8+ letters and numbers</span></div><div class="pwx-b"><button type="button" class="link small" data-act="pwGen" data-for="${i.id}">${ic('key',13)} Suggest a strong password</button><button type="button" class="link small" data-act="pwCopy" data-for="${i.id}" hidden>${ic('copy',13)} Copy login</button></div></div>`)})}
+  fl.insertAdjacentHTML('beforeend',`<div class="pwx"><div class="pwm" data-pwm="${i.id}"><i></i><span>Use 8+ letters and numbers</span></div><div class="pwx-b"><button type="button" class="link small" data-act="pwGen" data-for="${i.id}">${ic('key',13)} Suggest a strong password</button><button type="button" class="link small" data-act="pwCopy" data-for="${i.id}" hidden>${ic('copy',13)} Copy login</button></div></div>`);if(i.value)pwMeter(i)})}
 function pwMeter(i){const m=document.querySelector(`[data-pwm="${i.id}"]`);if(!m)return;const s=pwScore(i.value),[k,l]=PWLV(s);m.className='pwm '+(i.value?k:'');m.querySelector('i').style.setProperty('--w',(i.value?Math.max(15,s/5*100):0)+'%');m.querySelector('span').textContent=i.value?l:'Use 8+ letters and numbers';const cp=document.querySelector(`[data-act="pwCopy"][data-for="${i.id}"]`);if(cp)cp.hidden=!i.value}
 document.addEventListener('input',e=>{const t=e.target;if(t&&t.id&&/^(u_pw|t_pw\d+|ue_pw)$/.test(t.id))pwMeter(t)});
 Object.assign(ACT,{pwGen:b=>{const i=document.getElementById(b.dataset.for);if(!i)return;i.value=pwGen();i.type='text';i.classList.remove('invalid');pwMeter(i);toast('Strong password filled in. Copy it and share it with the helper.','good')},
- pwCopy:b=>{const i=document.getElementById(b.dataset.for);if(!i)return;const f=i.closest('form'),row=i.closest('.team-row'),q=s=>(row||f).querySelector(s);const em=(q('#u_user')||q('[id^="t_user"]')||q('#ue_email')||{}).value||'';copy(`Moi Point login\nLink: https://moipoint.in\nEmail: ${em}\nPassword: ${i.value}`,'Login details copied. Paste them in WhatsApp.')}});
+ pwCopy:b=>{const i=document.getElementById(b.dataset.for);if(!i)return;const f=i.closest('form'),row=i.closest('.team-row'),q=s=>(row||f).querySelector(s);const ue=f.dataset.id&&S.users.find(x=>x.id===f.dataset.id),em=ue?loginName(ue):(q('#u_user')||q('[id^="t_user"]')||{}).value||'';copy(`Moi Point login\nOpen: ${loginUrl()}\nUser ID: ${em}\nPassword: ${i.value}`,'Login details copied. Paste them in WhatsApp.')}});
 new MutationObserver(()=>{if(document.querySelector(PWSEL.split(',').map(s=>s+':not([data-pwx])').join(',')))pwDecor()}).observe(document.body,{childList:true,subtree:true});
-function emailState(em){em=String(em||'').trim().toLowerCase();if(!em)return null;if(!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em))return ['bad','Type the full email, like name@gmail.com'];const c=linkCheck(em,'');if(c.err)return ['bad',c.err];if(c.link)return ['link',`Already on Moi Point as ${c.link.name}. The same person will be added: no second login.`];
-  const f=document.activeElement&&document.activeElement.closest&&document.activeElement.closest('form');return ['ok','Available. A new login will be made with this email.']}
+function emailState(em){if(!String(em||'').trim())return null;const c=loginRead(em);if(c.err)return ['bad',c.err];if(c.link)return ['link',`Already on Moi Point as ${c.link.name}. The same person will be added: no second login.`];
+  return ['ok',c.email?'Available. A new login will be made with this email.':'Available. They will log in with '+loginShow(c.id)+'.']}
 document.addEventListener('input',e=>{const t=e.target;if(!t||!(t.id==='u_user'||/^t_user\d+$/.test(t.id)))return;const fl=t.closest('.field');if(!fl)return;let s=fl.querySelector('.av');if(!s){s=document.createElement('small');s.className='av';fl.appendChild(s)}const st=emailState(t.value);
   if(!st){s.hidden=true;return}s.hidden=false;s.className='av '+st[0];s.innerHTML=`${ic(st[0]==='ok'?'check':st[0]==='link'?'link':'alert',13)} ${esc(st[1])}`;
   /* the same email typed twice in one form */
-  const f=t.closest('form');if(f&&/^t_user/.test(t.id)){const dup=[...f.querySelectorAll('[id^="t_user"]')].some(x=>x!==t&&x.value.trim().toLowerCase()===t.value.trim().toLowerCase()&&t.value.trim());if(dup){s.className='av bad';s.innerHTML=`${ic('alert',13)} This email is already added above.`}}});
+  const f=t.closest('form');if(f&&/^t_user/.test(t.id)){const dup=[...f.querySelectorAll('[id^="t_user"]')].some(x=>x!==t&&loginNorm(x.value,me.acc)===loginNorm(t.value,me.acc)&&t.value.trim());if(dup){s.className='av bad';s.innerHTML=`${ic('alert',13)} This user ID is already added above.`}}});
 
 /* ---------- filters: the same “Showing only … Clear all” bar everywhere ---------- */
 const FSEL2='.filters,.xfilters,.fbar-top,.g-flt,.al-sel,.lf-flt,.wp-s';
@@ -110,10 +111,10 @@ function ovHero(ev){const t=calc(ev.id),full=manages(ev.id),base=`#ev-${ev.id}-`
     <div class="ovh-meta"><span>${ic('cal',16)}${dfmt(ev.date)} · ${tfmt(ev.start)}–${tfmt(ev.end)}</span><span>${ic('pin',16)}${esc(ev.venue)}${ev.address?', '+esc(ev.address.split(',').slice(-2,-1)[0]||''):''}</span></div>
     <div class="ovh-act">${ev.status!=='void'?`<button class="btn btn-white" data-go="${base}receive">${ic('plus',18)}Receive Moi</button>`:''}<button class="btn btn-glass" data-go="${base}qr">${ic('qr',18)}Event QR</button>${manages(ev.id)&&ev.status!=='void'?`<button class="btn btn-glass" data-act="evEdit" data-id="${ev.id}">${ic('edit',18)}Edit</button>`:''}</div></div>
    <div class="ovh-fig"><span>${full?'Net balance':'Moi received'}</span><strong class="${full&&t.net<0?'neg':''}">${fmt(full?t.net:t.total)}</strong><small>${full?`${fmt(t.total)} Moi − ${fmt(t.expenses)} expenses − ${fmt(t.payouts)} payouts${t.gwFees?` − ${fmt2(t.gwFees)} fees`:''}`:`${t.contributors} contributors so far`}</small></div></section>`}
-function ovMini(ev){const b=ev.bookSent,n=ev.notify||{},on=n.wa||n.sms,s=crState(),P_=typeof permOf==='function'?permOf(ev.id):{rep:1},full=manages(ev.id),out=[];
+function ovMini(ev){const b=ev.bookSent,n=ev.notify||{},on=n.wa||n.sms,s=msgState(),P_=typeof permOf==='function'?permOf(ev.id):{rep:1},full=manages(ev.id),out=[];
   if(full||P_.rep)out.push(`<button class="ovm" data-act="repOpen" data-id="${ev.id}"><i class="g">${ic('chart',15)}</i><span><b>Event report</b><small>Moi in, money out, balance</small></span></button>`);
   if(full)out.push(b?`<button class="ovm" data-act="bkOpen"><i class="ok">${ic('check',15)}</i><span><b>Moi Book sent</b><small>${b.n} entries · ${new Date(b.at).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}${b.email?' · WhatsApp + email':' · WhatsApp'}</small></span></button>`:`<button class="ovm" data-act="bookMail" data-id="${ev.id}"><i>${ic('bill',15)}</i><span><b>Moi Book</b><small>Sent by itself after ${dfmt(ev.date)}</small></span></button>`);
-  if(full)out.push(`<button class="ovm" data-go="#ev-${ev.id}-settings"><i class="${on&&s!=='zero'?(s==='low'?'w':'ok'):'w'}">${ic('msg',15)}</i><span><b>Receipts: ${[n.wa?'WhatsApp':'',n.sms?'SMS':''].filter(Boolean).join(' + ')||'Off'}</b><small>${cr(S.wallet.credits)} credits${on&&s==='zero'?' · paused':on&&s==='low'?' · running low':''}</small></span></button>`);
+  if(full)out.push(`<button class="ovm" data-go="#ev-${ev.id}-settings"><i class="${on&&s!=='zero'?(s==='low'?'w':'ok'):'w'}">${ic('msg',15)}</i><span><b>Receipts: ${[n.wa?'WhatsApp':'',n.sms?'SMS':''].filter(Boolean).join(' + ')||'Off'}</b><small>${on&&s==='zero'?'Paused · monthly limit reached':msgLeftTxt()}</small></span></button>`);
   if(full&&b)out.push(`<span class="ovm-x"><button class="link small" data-act="bookMail" data-id="${ev.id}">See the email</button>${'·'}<button class="link small" data-act="bookAgain" data-id="${ev.id}">Send Moi Book again</button></span>`);
   return out.length?`<div class="ovm-row">${out.join('')}</div>`:''}
 function vOverview(ev){let h=vOverview0(ev);const a=h.indexOf('<section class="hero-card'),z=h.indexOf('</section>',a)+10;if(a<0)return h;h=h.slice(0,a)+ovHero(ev)+ovMini(ev)+h.slice(z);try{const ms=msgStatus(ev);h=h.replace(ms,'')}catch(_){}return h}
@@ -152,46 +153,13 @@ function locPhrase(s,lg,keepUnknown){s=s==null?'':String(s);if(!s||!IBASE[lg]||!
     let hit=null;for(let n=4;n>=1&&!hit;n--){const ws=[];let j=i,ok=true;for(let c=0;c<n;c++){if(j>=tk.length||!/^[A-Za-z0-9]/.test(tk[j])){ok=false;break}ws.push(tk[j].replace(/[.'’]+$/,'').toLowerCase());j++;if(c<n-1){if(j<tk.length&&/^\s+$/.test(tk[j]))j++;else if(c<n-1){ok=false;break}}}
       if(ok){const k=ws.join(' ');if(D[k]!==undefined)hit=[D[k],j]}}
     if(hit){out.push(hit[0]);i=hit[1];continue}
-    const w=tk[i];if(/^\d/.test(w))out.push(w);else if(/^[A-Z]{2,5}$/.test(w))out.push(A?w.split('').map(c=>A[c]||c).join(''):w);else out.push(keepUnknown?w:translit(w,lg));i++}
+    const w=tk[i];if(/^\d/.test(w))out.push(w);else if(/^[A-Z]{2,5}$/.test(w)&&(w.length<4||!/[AEIOU]/.test(w)))out.push(A?w.split('').map(c=>A[c]||c).join(''):w);else out.push(keepUnknown?w:translit(w,lg));i++}
   return out.join('').replace(/\s{2,}/g,' ').replace(/\s+([,.])/g,'$1').trim()}
 const locDes=(s,lg)=>{if(!s||!IBASE[lg]||!/[A-Za-z]/.test(s))return s||'';const d=(LDES[lg]||{})[String(s).trim().toLowerCase()];return d||locPhrase(s,lg,true)};
 const locPlace=(s,lg)=>locPhrase(s,lg,false);
 /* the app screens: names and places shown in the chosen app language */
 const UIX=()=>UIL!=='en'&&!!IBASE[UIL];
 const UN=s=>UIX()?translit(s||'',UIL):(s||'');const UP=s=>UIX()?locPlace(s||'',UIL):(s||'');const UD=s=>UIX()?locDes(s||'',UIL):(s||'');
-
-/* ---------- online payment uses credits (set by Master Admin) ---------- */
-const onlCost=()=>{const v=P().pricing.onlineCr;return v==null||v===''?100:Math.max(0,+v||0)};
-const onlWant=(f,px)=>{const a=f.querySelector('#'+px+'pm_online'),b=f.querySelector('#'+px+'qr_online');return !!((a&&a.checked)||(b&&b.checked))};
-function onlCharge(ev){const n=onlCost();if(!ev||ev.onlineCr||!n)return n?0:(ev&&(ev.onlineCr={n:0,at:Date.now(),free:1}),0);const A=accOfEv(ev)||myAcc();if(!A)return 0;
-  addCredits(A,-n,0,'Online payment · '+ev.name,'ONLINE-'+(ev.no||ev.id));const w=A.wallet;w.used=(w.used||0)+n;w.usedOnline=(w.usedOnline||0)+n;w.lastUse=today();ev.onlineCr={n,at:Date.now(),by:me?me.name:''};
-  (P().featLog=P().featLog||[]).push({at:Date.now(),acc:A.id,ev:ev.id,kind:'online',n});log(ev.id,'Online payment switched on',`${n} credits used`);if(typeof walletSync==='function')walletSync(w);return n}
-function onlNote(px){const n=onlCost(),have=S.wallet.credits,f=document.querySelector(`#${px}pm_online`);if(!f)return '';const form=f.closest('form'),ev=form&&form.dataset.id&&S.events.find(e=>e.id===form.dataset.id);
-  if(!n)return '';if(ev&&ev.onlineCr)return `<div class="onl-note ok">${ic('check',15)}<span>Online payment is already paid for this event / function.</span></div>`;
-  return `<div class="onl-note ${have<n?'bad':''}">${ic('wallet',15)}<span>Switching on <b>online payment</b> uses <b>${n} credits</b> once for this event / function. You have <b>${cr(have)}</b>.${have<n?` Buy credits first, then switch it on.`:''}</span>${have<n?`<button type="button" class="btn btn-primary btn-sm" data-act="buy">Buy credits</button>`:''}</div>`}
-function onlDecor(){document.querySelectorAll('.pmx-row[data-pmk="online"]').forEach(r=>{const i=r.querySelector('input[id$="pm_online"]');if(!i)return;const px=i.id.replace(/pm_online$/,''),h=onlNote(px);let n=r.nextElementSibling;if(!n||!n.classList.contains('onl-wrap')){n=document.createElement('div');n.className='onl-wrap';r.after(n)}if(n._h!==h){n._h=h;n.innerHTML=h}})}
-new MutationObserver(()=>{if(document.querySelector('.pmx-row[data-pmk="online"]'))try{onlDecor()}catch(_){}}).observe(document.body,{childList:true,subtree:true});
-{const _es=FORMS.evSave;FORMS.evSave=(f,fin)=>{if(f.dataset.wz&&!fin)return _es(f,fin);const px=f.dataset.id&&!$('#modal').contains(f)?'s_':'n_',want=onlWant(f,px),ex=f.dataset.id&&S.events.find(e=>e.id===f.dataset.id),n=onlCost();
-  if(!want||!n||(ex&&(ex.onlineCr||(ex.modes&&ex.modes.online)||(ex.qrModes&&ex.qrModes.online)))){const r=_es(f,fin);return r}
-  const have=S.wallet.credits;if(f.dataset.onlok!=='1'){f.dataset.onlok='0';
-    const host=document.createElement('div');host.className='subpop';host.id='onlPop';host.innerHTML=`<div class="sp-card onl-card"><div class="onl-h"><span class="onl-ic">${ic('zap',22)}</span><div><h2>Switch on online payment?</h2><p>${esc(v_(f,px,'name')||'This event / function')}</p></div></div><div>
-      ${have>=n?`<div class="onl-big"><b>${n}</b><span>credits will be used once for this event / function</span><small>You have ${cr(have)} · after this ${cr(have-n)}</small></div><p class="small muted">Credits are not refunded if you switch online payment off later.</p>`
-       :`<div class="note warn">${ic('alert',20)}<div><b>You need ${n} credits to switch on online payment</b><p>You have ${cr(have)}. Buy credits, then switch on online payment. Or save now with cash and UPI only.</p></div></div>`}</div>
-      <div class="sp-f">${have>=n?`<button type="button" class="btn btn-ghost" data-act="onlNo">Save without online</button><button type="button" class="btn btn-primary" data-act="onlYes">${ic('check',16)}Use ${n} credits</button>`:`<button type="button" class="btn btn-ghost" data-act="onlNo">Save without online</button><button type="button" class="btn btn-primary" data-act="onlBuy">${ic('wallet',16)}Buy credits</button>`}</div></div>`;
-    document.body.appendChild(host);ONLF={f,fin,px};return}
-  return _es(f,fin)}}
-const v_=(f,px,id)=>{const el=f.querySelector('#'+px+id);return el?el.value.trim():''};
-let ONLF=null;
-Object.assign(ACT,{
- onlYes:()=>{const o=ONLF;ONLF=null;const p=document.getElementById('onlPop');if(p)p.remove();if(!o)return;o.f.dataset.onlok='1';const before=new Set(S.events.map(e=>e.id)),id=o.f.dataset.id;FORMS.evSave(o.f,o.fin);
-   const ev=id?S.events.find(e=>e.id===id):S.events.find(e=>!before.has(e.id));if(ev&&((ev.modes&&ev.modes.online)||(ev.qrModes&&ev.qrModes.online))){const n=onlCharge(ev);save();if(n)setTimeout(()=>toast(`${n} credits used · online payment is on for ${ev.name}`,'good'),900);render()}},
- onlNo:()=>{const o=ONLF;ONLF=null;const p=document.getElementById('onlPop');if(p)p.remove();if(!o)return;['pm_online','qr_online'].forEach(k=>{const i=o.f.querySelector('#'+o.px+k);if(i)i.checked=false});try{pmSync(o.px,'online')}catch(_){}FORMS.evSave(o.f,o.fin)},
- onlBuy:()=>{ONLF=null;const p=document.getElementById('onlPop');if(p)p.remove();buyModal()}});
-function onlineUseHtml(a,b){const L=(P().featLog||[]).filter(x=>x.kind==='online'&&(()=>{const k=new Date(x.at).toISOString().slice(0,10);return k>=a&&k<=b})());const num=v=>(+v||0).toLocaleString('en-IN'),inr=v=>'₹'+num(Math.round(v));const n=L.reduce((s,x)=>s+(+x.n||0),0);
-  return `<div class="rv-onl"><h3 class="rv-sub">Online payment switched on</h3><p><b>${num(L.length)}</b> events / functions · <b>${num(n)}</b> credits used${n?` · worth ${inr(n*(+P().pricing.perMsg||0))} at today’s price`:''}. Price now: <b>${onlCost()} credits</b> per event / function (change it in Prices and validity).</p></div>`}
-function mig50(){if(S.v50)return;S.events.forEach(e=>{if(!e.onlineCr&&((e.modes&&e.modes.online)||(e.qrModes&&e.qrModes.online)))e.onlineCr={n:0,at:Date.now(),legacy:1}});S.v50=1;save()}
-try{mig50()}catch(_){}
-Object.assign(TA,{'Switch on online payment?':'ஆன்லைன் கட்டணத்தை இயக்கலாமா?','Save without online':'ஆன்லைன் இல்லாமல் சேமி','Buy credits':'கிரெடிட் வாங்கு','credits will be used once for this event / function':'கிரெடிட்கள் இந்த நிகழ்வு / விழாவுக்கு ஒருமுறை பயன்படுத்தப்படும்','Credits are not refunded if you switch online payment off later.':'பின்னர் ஆன்லைன் கட்டணத்தை நிறுத்தினாலும் கிரெடிட்கள் திருப்பித் தரப்படாது.','Online payment is already paid for this event / function.':'இந்த நிகழ்வு / விழாவுக்கு ஆன்லைன் கட்டணம் ஏற்கனவே செலுத்தப்பட்டது.','Switching on':'இயக்கினால்','online payment':'ஆன்லைன் கட்டணம்','uses':'பயன்படுத்தும்','once for this event / function. You have':'இந்த நிகழ்வு / விழாவுக்கு ஒருமுறை. உங்களிடம் உள்ளது','Buy credits first, then switch it on.':'முதலில் கிரெடிட் வாங்கி, பின்னர் இயக்குங்கள்.'});
 
 /* ---------- Moi List: tap anywhere on a row to see it ---------- */
 document.addEventListener('click',e=>{const tr=e.target.closest('.list-desk tbody tr');if(!tr||e.target.closest('button,a,input,select,label,.pin-drag'))return;const id=tr.dataset.mid;if(id){ACT.moiView({dataset:{id}})}});

@@ -161,10 +161,15 @@ function wordTr(w,lg){
     if((!nx||nx.t==='C')&&!(NORTH[lg]&&!nx))out.push(0x4D)});
   return out.map(o=>String.fromCharCode(IBASE[lg]+o)).join('');
 }
-function translit(s,lg){if(!s||!IBASE[lg]||!/[A-Za-z]/.test(s))return s||'';
+function translit0(s,lg){if(!s||!IBASE[lg]||!/[A-Za-z]/.test(s))return s||'';
   return s.replace(/[A-Za-z]+/g,w=>{const lw=w.toLowerCase();if(lg==='ta'&&TNAMES[lw])return TNAMES[lw];if(w.length===1&&lg!=='ta')return w;return wordTr(lw,lg)})}
 /* the name shown on receipts, messages, voice and the Moi Book in a given language */
-const nm=(m,lg)=>!IBASE[lg]?m.c.name:translit((m.c.alt&&m.c.alt[lg])||m.c.name,lg);
+/* An entry keeps the spelling it was saved with. Tamil the older converter wrote by itself is converted again; anything typed by hand stays. */
+const _nmC=new Map();
+function altOwn(name,al,lg,fix){if(!al)return '';if(fix||lg!=='ta')return al;const k=name+'\n'+al;let r=_nmC.get(k);if(r===undefined){r=translit0(name,lg)===al?'':al;if(_nmC.size>5000)_nmC.clear();_nmC.set(k,r)}return r}
+const nm=(m,lg)=>!IBASE[lg]?m.c.name:translit(altOwn(m.c.name,m.c.alt&&m.c.alt[lg],lg,m.c.altFix)||m.c.name,lg);
+/* fills the receipt-name box from a guest we already know */
+function altFill(box,name,alt,fix){if(!box)return;const lg=box.dataset.lg,own=altOwn(name,alt&&alt[lg],lg,fix),auto=translit(name,lg);box.value=own?translit(own,lg):auto;box.dataset.touched=own&&box.value!==auto?'1':'';taPickDraw(box.form)}
 const plc=(v,lg)=>IBASE[lg]?locPlace(v,lg):v;
 const relT=(v,lg)=>lg==='ta'?(TA[v]||v):bk(lg,v);
 function msgText(ev,m,kind){const lg=evLang(ev),a=amtTxt(m,lg);

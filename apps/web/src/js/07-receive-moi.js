@@ -77,21 +77,21 @@ function readPayment(f,px){const q=id=>f.querySelector('#'+px+id),val=id=>(q(id)
   return {qrModes:qm,modes,upis,upi:upis[0]?upis[0].id:'',payee:upis[0]?upis[0].name:'',gateway:(modes.online||qm.online)?'razorpay':'none',gwWho:val('gwwho')||'family',...(bank?{bank}:{})}}
 function moiForm(ev,px){
   const st=px==='m';
-  return `<div class="fields">
-      ${fld('Mobile number',px+'_mobile','tel',!st,'','inputmode="numeric" maxlength="10" autocomplete="tel" placeholder="Type the mobile first"','full')}${st?'':`<p class="small muted full" style="margin-top:-6px">${ic('lock',14)} We send a one-time code to this number to confirm it’s you.</p>`}
-      <div class="full found-wrap" id="found-${px}"><p class="small muted">${st?'If this number has given Moi on Moi Point before, the name and details fill in by themselves.':'Given Moi on Moi Point before? Your details fill in from your number.'}</p></div>
+  return `<div class="fields ${st?'moi-f':''}">
+      ${fld('Mobile number',px+'_mobile','tel',!st,'','inputmode="numeric" maxlength="10" autocomplete="tel" enterkeyhint="next" placeholder="Type the mobile first"','full')}${st?'':`<p class="small muted full" style="margin-top:-6px">${ic('lock',14)} We send a one-time code to this number to confirm it’s you.</p>`}
+      <div class="full found-wrap" id="found-${px}"><p class="small muted found-tip">${st?'If this number has given Moi on Moi Point before, the name and details fill in by themselves.':'Given Moi on Moi Point before? Your details fill in from your number.'}</p></div>
       ${st?acFld('Name',px+'_name','guest','Contributor name','full',true):fld('Name',px+'_name','text',true,'','autocomplete="name" placeholder="Contributor name"','full')}
-      ${st&&IBASE[evLang(ev)]?`<label class="field full alt-name" for="m_alt"><span>Name on receipt · ${LSHORT[evLang(ev)]}</span><input id="m_alt" name="m_alt_receipt" type="text" autocomplete="off" autocorrect="off" spellcheck="false" data-lg="${evLang(ev)}" lang="${evLang(ev)}" placeholder="Fills in as you type the name"><small class="muted">Written from the English name. Fix the spelling here if it isn’t right.</small></label>`:''}
-      ${sel('Relationship',px+'_rel',crelsFor(accOfEv(ev)),'Relative')}${otherBox(px+'_rel','crel',false)}
-      ${acFld(st?'Native place / Town':'Place',px+'_place','place','e.g. Madurai')}
-      ${acFld('Designation',px+'_des','des','e.g. Teacher','full')}
+      ${st&&IBASE[evLang(ev)]?`<label class="field full alt-name" for="m_alt"><span>Name on receipt · ${LSHORT[evLang(ev)]}</span><input id="m_alt" name="m_alt_receipt" type="text" autocomplete="off" autocorrect="off" spellcheck="false" data-lg="${evLang(ev)}" lang="${evLang(ev)}" placeholder="Fills in as you type the name"></label><div class="full ta-pick" aria-live="polite"></div>`:''}
+      ${st?'':`${sel('Relationship',px+'_rel',crelsFor(accOfEv(ev)),'Relative')}${otherBox(px+'_rel','crel',false)}`}
+      ${acFld(st?'Town':'Place',px+'_place','place','e.g. Madurai')}
+      ${acFld(st?'Work':'Designation',px+'_des','des','e.g. Teacher',st?'':'full')}
     </div>
-    ${st?`<details class="more"><summary>More details (address, notes)</summary><div class="fields">${area('Address (optional)','m_addr','')}${area('Notes','m_notes','')}</div></details>`:''}
+    ${st?`<details class="more"><summary>More details (relationship, address, notes)</summary><div class="fields">${sel('Relationship',px+'_rel',crelsFor(accOfEv(ev)),'Relative','full')}${otherBox(px+'_rel','crel',false)}${area('Address (optional)','m_addr','')}${area('Notes','m_notes','')}</div></details>`:''}
 `;
 }
 function amountBlock(px,mode,ev){const ms=px==='p'?qrModes(ev):evModes(ev);
-  return `<label class="field" for="${px}_amount"><span>Amount <i>*</i></span><div class="amount-in"><b>₹</b><input id="${px}_amount" type="number" inputmode="numeric" min="1" step="1" placeholder="0" required></div></label>
-   <div class="chips" role="group" aria-label="Quick amounts">${AMTS.map(a=>`<button type="button" class="chip" data-act="amt" data-px="${px}" data-v="${a}">₹${a.toLocaleString('en-IN')}</button>`).join('')}</div>
+  return `<label class="field" for="${px}_amount"><span>Amount <i>*</i></span><div class="amount-in"><b>₹</b><input id="${px}_amount" type="number" inputmode="numeric" enterkeyhint="next" min="1" step="1" placeholder="0" required></div></label>
+   <div class="chips amt-chips" role="group" aria-label="Quick amounts">${AMTS.map(a=>`<button type="button" class="chip" data-act="amt" data-px="${px}" data-v="${a}">₹${a.toLocaleString('en-IN')}</button>`).join('')}</div>
    <div ${ms.length<2?'hidden':''}><span class="lbl" style="display:block;margin-bottom:8px">Payment mode</span><div class="modes m${ms.length}" role="radiogroup">${ms.map(k=>{const off=k==='online'&&!online();return `<button type="button" role="radio" aria-checked="${mode===k}" class="mode ${mode===k?'on':''} ${off?'dis':''}" ${off?'disabled':''} data-act="mode" data-px="${px}" data-mode="${k}"><i>${ic(off?'cloudoff':MODEI[k],22)}</i>${MODE[k]}${off?'<small>Needs internet</small>':''}</button>`}).join('')}</div></div>`;
 }
 /* an event takes Moi only while it is Active (or Completed, for late Moi). Draft and Archived can be switched back; Void is final */
@@ -100,8 +100,7 @@ const EVMSG={draft:['This event is a draft','Moi can’t be received while the e
 function evStopNote(ev,big){const k=ev.status,[t,s]=EVMSG[k]||['This event is closed','Moi can’t be received right now.'],adm=manages(ev.id);
   const btn=k==='void'?(me&&me.role==='admin'?`<button class="btn btn-primary btn-sm" data-act="evNew">${ic('plus',16)}Create a new event</button>`:''):adm?`<button class="btn btn-primary btn-sm" data-act="evActivate" data-id="${ev.id}">${ic('check',16)}Make it Active</button>`:'';
   return `<div class="note ${k==='void'?'bad':'warn'} ev-stop ${big?'big':''}">${ic(k==='void'?'x':'alert',20)}<div><b>${t}</b><p>${s}${k==='void'&&ev.void?` Reason: ${esc(ev.void.reason)}.`:''}${!adm&&k!=='void'?' Ask the event owner to change the status.':''}</p></div>${btn}</div>`}
-function vReceive(ev){return vReceive0(ev)+(takesMoi(ev)?credPop(ev):'')}
-function vReceive0(ev){
+function vReceive(ev){
   if(!takesMoi(ev))return `<div class="page-head"><div><h1>Receive Moi</h1><p class="sub">${esc(ev.name)} · ${dfmt(ev.date)}</p></div></div>${evStopNote(ev,1)}`;
   let f=flows.staff;if(!f||f.eid!==ev.id)f=flows.staff={eid:ev.id,stage:'form',mode:evModes(ev)[0]};if(!evModes(ev).includes(f.mode))f.mode=evModes(ev)[0];
   if(f.mode==='online'&&!online()&&f.stage==='form')f.mode=evModes(ev).find(k=>k!=='online')||'online';
@@ -109,8 +108,8 @@ function vReceive0(ev){
   if(f.stage==='done')return `<div class="flow-box">${doneStep(ev,'staff')}</div>`;
   if(!f.kind)f.kind='cash';
   const nfy=ev.notify||{},vc=voiceCfg(ev);
-  return `<form data-form="moi" class="stack wiz" data-step="1" novalidate>
-    <div class="page-head"><div><h1>Receive Moi</h1><p class="sub">Recording for <b>${esc(ev.name)}</b> · ${dfmt(ev.date)}</p></div>${voiceChip(ev)}</div>
+  return `<form data-form="moi" class="stack wiz rcv" data-step="1" novalidate>
+    <div class="page-head"><div><h1>Receive Moi</h1><p class="sub">Recording for <b>${esc(ev.name)}</b> · ${dfmt(ev.date)}</p></div><div class="rcv-tools">${waitChip(ev)}${voiceChip(ev)}<button type="button" class="rcv-mic" data-act="vxGo" data-px="m" data-t="all" aria-label="Speak the entry">${ic('mic',18)}<span>Speak</span></button></div></div>
     <ol class="wz-bar" aria-label="Steps"><li data-s="1" class="on"><b>1</b><span>Contributor</span></li><li data-s="2"><b>2</b><span>Moi details</span></li><li data-s="3"><b>3</b><span>Preview</span></li></ol>
     ${waitPanel(ev,1)}${vxBar('m')}
     <div class="form-grid wz-grid">
@@ -152,7 +151,7 @@ function previewHtml(ev,f){const v=id=>{const el=f.querySelector('#m_'+id);retur
     <div class="pv-amt"><strong>${esc(amtTxt(fake))}</strong><span class="tag">${ic(fl.kind==='cash'?MODEI[fl.mode]:KINDI[fl.kind],13)}${fl.kind==='cash'?MODE[fl.mode]:KINDL.en[fl.kind]}</span></div></div>
     <div class="pv-grid">
       <div class="pv-sec"><div class="pv-sh"><b>Contributor</b><button type="button" class="link" data-act="wzGo" data-s="1">${ic('edit',14)} Edit</button></div><dl class="kvlist">
-        ${row('Mobile',esc(v('mobile')))}${row('Relationship',esc(v('rel')))}${row('Place',esc(v('place')))}${row('Designation',esc(v('des')))}${row('Address',esc(v('addr')))}${row('Notes',esc(v('notes')))}</dl></div>
+        ${row('Mobile',esc(v('mobile')))}${row('Relationship',esc(v('rel')))}${row('Town',esc(v('place')))}${row('Work',esc(v('des')))}${row('Address',esc(v('addr')))}${row('Notes',esc(v('notes')))}</dl></div>
       <div class="pv-sec"><div class="pv-sh"><b>Moi</b><button type="button" class="link" data-act="wzGo" data-s="2">${ic('edit',14)} Edit</button></div><dl class="kvlist">
         ${fl.kind==='cash'?row('Amount',fmt(fake.amount))+row('Payment',MODE[fl.mode])+row('UTR',esc(v('utr'))):row('Moi type',KINDL.en[fl.kind])+row('Weight',v('grams')?esc(v('grams'))+' g':'')+row('Purity',esc(v('purity')))+row('Item',esc(v('item')))+row('Quantity',fl.kind==='gift'?esc(v('qty')||'1'):'')+row('Estimated value',v('est')?fmt(+v('est')):'')}
         ${row('Date & time',`${dfmt(v('date')||today())} · ${tfmt(v('time')||nowT())}`)}${row('Collected by',esc(me.name))}${row('Reference no.',esc(v('ref')))}</dl>
@@ -160,7 +159,7 @@ function previewHtml(ev,f){const v=id=>{const el=f.querySelector('#m_'+id);retur
     </div>
     <ul class="pv-after">
       <li>${ic('bill',16)}Receipt in ${esc(LANGS.find(l=>l[0]===lg)[1])}</li>
-      ${ch?`<li>${ic('msg',16)}${v('mobile')?`${ch} receipt to ${esc(v('mobile'))} · ${fmt2(RATE())} each`:'No mobile, so no WhatsApp / SMS'}</li>`:''}
+      ${ch?`<li>${ic('msg',16)}${v('mobile')?`${ch} receipt to ${esc(v('mobile'))}`:'No mobile, so no WhatsApp / SMS'}</li>`:''}
       ${voiceCfg(ev).on&&!deviceMute?`<li>${ic('speaker',16)}Voice thank-you in ${esc(LSHORT[voiceLang(ev)])}</li>`:''}
     </ul>`}
 function payStep(ev,ctx){
@@ -272,6 +271,8 @@ function qrDoneNote0(ev,m){const canOnline=qrModes(ev).includes('online')&&onlin
   return `<div class="note good" style="text-align:left">${ic('check',20)}<div><b>Paid · thank you!</b><p>Your receipt is on your WhatsApp.</p></div></div>`}
 /* ---------- waiting for the counter: QR entries to collect or verify, always on top ---------- */
 const wq={q:''};
+/* phones: the waiting count is one small button, so the form starts at the top of the screen */
+function waitChip(ev){const n=S.moi.filter(m=>m.event_id===ev.id&&(m.status==='tocollect'||m.status==='pending')).length;return n?`<a class="rcv-wait" href="#ev-${ev.id}-list" aria-label="${n} waiting at the counter">${ic('clock',16)}<b>${n}</b></a>`:''}
 function waitPanel(ev,compact){const ms=S.moi.filter(m=>m.event_id===ev.id&&(m.status==='tocollect'||m.status==='pending')).sort((a,b)=>(b.created_at||0)-(a.created_at||0));if(!ms.length)return '';
   const q=wq.q.trim().toLowerCase(),qd=q.replace(/\D/g,''),list=ms.filter(m=>!q||String(m.c.name).toLowerCase().includes(q)||String(m.code).toLowerCase().includes(q)||(qd.length>=3&&String(m.c.mobile||'').includes(qd))),tot=ms.reduce((s,m)=>s+(+m.amount||0),0),mg=manages(ev.id);
   const ago=t=>{const s=Math.round((Date.now()-(t||Date.now()))/60000);return s<1?'just now':s<60?s+' min ago':s<1440?Math.round(s/60)+' h ago':dfmt(new Date(t).toISOString().slice(0,10))};

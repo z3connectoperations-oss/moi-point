@@ -5,7 +5,7 @@ import { MessagesService } from './messages.service';
 import { PrismaService } from './prisma.service';
 import { StreamService } from './stream.service';
 import { dfmt, fmt, tfmt, uid } from './util';
-import { spendCredit } from './wallet';
+import { monthlyLimit, OVER_LIMIT, takeMessage } from './wallet';
 
 /**
  * Work that must happen on time even when nobody has the app open. In the prototype these
@@ -83,14 +83,12 @@ export class JobsService {
       for (const ch of channels) {
         if (!u?.mobile || !acct) continue;
         const w: any = acct.wallet;
-        if (spendCredit(w, +pricing.validDays || 365)) {
-          w.usage = w.usage || {};
-          w.usage.rem = (w.usage.rem || 0) + 1;
+        if (takeMessage(w, monthlyLimit(pricing), 'rem')) {
           await tx.account.update({ where: { id: acct.id }, data: { wallet: w, rev } });
           const nid = await note(ch, 'Sent', u.mobile);
           ids.push(await this.messages.enqueue(tx, { trigger: 'C10', channel: ch, to: u.mobile, text, vars: { title: d.title, date: dfmt(d.date), time: tfmt(d.time), amount: d.amount ? fmt(d.amount) : '' }, paidBy: 'customer', accountId: acct.id, notificationId: nid }));
         } else {
-          await note(ch, 'Not sent · no credits', u.mobile);
+          await note(ch, OVER_LIMIT, u.mobile);
         }
       }
       return { ids, rev };

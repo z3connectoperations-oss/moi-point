@@ -48,6 +48,12 @@ export const staff = async () => { const d = new Device(); await d.login('master
 /** A date that is always ahead, so these tests keep working next year. */
 export const FUTURE = new Date(Date.now() + 120 * 86400000).toISOString().slice(0, 10);
 
+/** How many messages this family has used this month. */
+export const used = async (d) => {
+  const r = await d.get('/api/state');
+  return r.json.state.accounts.find((a) => a.id !== 'A0' && (a.owner === r.json.me || a.id === d.accountId)).wallet.month?.n ?? 0;
+};
+
 let n = 0;
 export const uniq = (p = 'x') => `${p}${Date.now().toString(36)}${(n++).toString(36)}`;
 export const mobile = () => `9${String(Date.now() + n++).slice(-9)}`;
@@ -56,8 +62,8 @@ export const mobile = () => `9${String(Date.now() + n++).slice(-9)}`;
 export async function newCustomer(name = 'Test Family') {
   const d = new Device();
   const m = mobile();
-  const otp = await d.post('/api/auth/signup/otp', { mobile: m });
-  const v = await d.post('/api/auth/signup/verify', { mobile: m, code: otp.json.devCode });
+  const otp = await d.post('/api/auth/otp/send', { mobile: m });
+  const v = await d.post('/api/auth/otp/verify', { mobile: m, code: otp.json.devCode });
   const email = `${uniq('cust')}@example.com`;
   const r = await d.post('/api/auth/signup', { mobile: m, ticket: v.json.ticket, name, email, password: 'Testpass123', kind: 'Family', state: 'Tamil Nadu', district: 'Madurai', city: 'Madurai', source: 'Friend referral', lang: 'ta' });
   if (r.status !== 200) throw new Error(`signup failed: ${r.text}`);

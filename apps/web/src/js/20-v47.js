@@ -63,7 +63,7 @@ function guestPrompt(){if(!me||gpShown===location.hash)return;gpShown=location.h
    <button class="gp-o" data-act="gpGo" data-k="invite"><span class="gp-ic inv">${ic('mail',22)}</span><span><b>Invitation</b><small>Invite them to your next function, with date, place and a photo or video.</small></span></button>
    <button class="gp-o" data-act="gpGo" data-k="thanks"><span class="gp-ic thx">${ic('heart',22)}</span><span><b>Thank-you note</b><small>Thank everyone who came and gave Moi.</small></span></button>
    <button class="gp-o" data-act="gpGo" data-k="custom"><span class="gp-ic own">${ic('edit',22)}</span><span><b>My own message</b><small>Write anything: a change of time, directions, a wish.</small></span></button></div>
-   <div class="gp-help">${ic('bell',16)}<span>Next: choose who gets it → check the message → send on WhatsApp or SMS. 1 credit per message.</span></div></div>
+   <div class="gp-help">${ic('bell',16)}<span>Next: choose who gets it → check the message → send on WhatsApp or SMS.</span></div></div>
    <div class="md-f"><label class="check small" style="margin-right:auto"><input type="checkbox" id="gp_off"> Don’t ask again today</label><button type="button" class="btn btn-ghost" data-act="gpNo">Not now</button></div>`)},450)}
 Object.assign(ACT,{gpGo:b=>{const off=document.getElementById('gp_off');if(off&&off.checked)try{localStorage.setItem('mp-gpoff',today())}catch(e){}closeModal();const e=gEvCtx();msgOpen({aud:e?'ev':'all',kind:b.dataset.k,ev:e||(curEv?curEv.id:'')})},gpNo:()=>{const off=document.getElementById('gp_off');if(off&&off.checked)try{localStorage.setItem('mp-gpoff',today())}catch(e){}closeModal()}});
 
@@ -122,10 +122,10 @@ function ewSet(f,n){f.dataset.step=n;f.querySelectorAll('.ewz-p').forEach(p=>p.h
 /* ================= V47 (b): helpers without duplicates ================= */
 const NONHELPER=u=>u&&(u.role==='admin'||u.role==='platform');
 /* who already uses this email or mobile: returns {u, why} so the owner links that person instead of making a second login */
-function findPerson(email,mob){const e=String(email||'').toLowerCase().trim();const byE=e&&S.users.find(u=>u.status!=='deleted'&&((u.email||'').toLowerCase()===e||(u.username||'').toLowerCase()===e||u.oldUser===e));const byM=mob&&S.users.find(u=>u.status!=='deleted'&&u.role!=='platform'&&u.mobile===mob);return {byE,byM}}
+function findPerson(email,mob){const e=String(email||'').toLowerCase().trim();const byE=e&&S.users.find(u=>u.status!=='deleted'&&((u.email||'').toLowerCase()===e||(u.username||'').toLowerCase()===e||u.oldUser===e));const byM=mob&&S.users.find(u=>u.status!=='deleted'&&u.role!=='platform'&&u.mobile===mob&&(u.acc===(realMe()||me).acc||u.id===(realMe()||me).id));return {byE,byM}}
 function linkCheck(email,mob){const real=realMe()||me,{byE,byM}=findPerson(email,mob);
   if(byE){if(byE.id===real.id)return {err:'This is your own login. You already have every right on your events.'};if(byE.role==='platform')return {err:'This email belongs to Moi Point staff. Use another email.'};if(byE.status==='disabled'&&byE.acc!==real.acc)return {err:'This person’s login is switched off. Ask them to contact Moi Point.'};return {link:byE}}
-  if(byM){if(byM.id===real.id)return {err:'This is your own mobile number.'};return {err:`This mobile number already belongs to ${byM.name} (${maskMail(byM.email||byM.username)}). Type that email to add the same person.`,mob:1}}
+  if(byM){if(byM.id===real.id)return {err:'This is your own mobile number.'};return {err:`This mobile number already belongs to ${byM.name} (${isLoginId(byM.username)?loginName(byM):maskMail(byM.email||byM.username)}). Type that ${isLoginId(byM.username)?'user ID':'email'} to add the same person.`,mob:1}}
   return {}}
 /* add (or update) one person’s access to one event — never twice */
 function grantEv(eid,u,role,access,perm){const ex=S.eventUsers.find(a=>a.event_id===eid&&a.user_id===u.id);if(ex){ex.role=role;ex.access=access||ex.access||{mode:'always'};if(perm)ex.perm=perm;return 'updated'}S.eventUsers.push({id:uid('a'),event_id:eid,user_id:u.id,role,access:access||{mode:'always'},perm:perm||undefined});return 'added'}
@@ -133,28 +133,29 @@ function grantEv(eid,u,role,access,perm){const ex=S.eventUsers.find(a=>a.event_i
 function evCards(evs,name,checked){return `<div class="evpick" role="group">${evs.map(e=>`<label class="evk"><input type="checkbox" name="${name}" value="${e.id}" ${checked(e)?'checked':''}>${evLogo(e)}<span class="evk-t"><b>${esc(e.name)}</b><small>${dfmt(e.date)} · ${(EVST[evPh(e)]||[e.status])[0]}</small></span><span class="evk-ck">${ic('check',14)}</span></label>`).join('')}</div>`}
 function userModal(ev,role){role=role==='manager'&&me.role==='admin'?'manager':'collector';const evs=(me.role==='admin'?accEvents():[ev]).filter(e=>e&&e.status!=='void'),T=role==='manager'?'Add Event Admin':'Add Moi Collector';
   openModal(`${mh(ev?T:'Add user',role==='manager'?'An Event Admin runs the event with you: entries, payments, expenses and helpers.':'A Moi Collector takes Moi at the counter on the events you choose.')}<form data-form="user" data-role="${role}"><div class="md-b"><div class="fields">
-    ${fld('Email (to log in)','u_user','email',true,'','autocomplete="off" autocapitalize="none" inputmode="email" placeholder="name@gmail.com"','full')}<div id="u_link" class="full" hidden></div>
-    <div class="fields full u-new" style="margin:0">${fld('Name','u_name','text',true,'','autocomplete="off"','full')}${fld('Mobile number','u_mobile','tel',true,'','inputmode="numeric" maxlength="10"')}${fld('Password','u_pw','password',true,'','autocomplete="new-password" minlength="6"')}</div>
+    <div class="fields full u-new" style="margin:0">${fld('Name','u_name','text',true,'','autocomplete="off"','full')}${fld('Mobile number','u_mobile','tel',true,'','inputmode="numeric" maxlength="10"','full')}</div>
+    ${loginFld('u_user')}<p class="small muted full" style="margin-top:-6px">We make this from the name. You can change it. If the person already has a Moi Point login, type their email or user ID here.</p><div id="u_link" class="full" hidden></div>
+    <div class="fields full u-new" style="margin:0">${fld('Password','u_pw','text',true,pwGen(),'autocomplete="off" minlength="8"','full')}</div>
     ${sel('Role','u_role',me.role==='admin'?[['collector','Moi Collector'],['manager','Event Admin']]:[['collector','Moi Collector']],role)}${accessFields('u',{mode:'always'})}${permFields('u',role)}
     <fieldset class="field full" style="border:0;padding:0;margin:0"><div class="evpick-h"><span class="lbl">Which events / functions?</span>${evs.length>1?`<button type="button" class="link small" data-act="evcAll">Select all</button>`:''}</div>${evCards(evs,'u_ev',e=>ev&&e.id===ev.id)}</fieldset>
-  </div><p class="small muted">If this email is already on Moi Point, the same person is added. No second login is made, and they keep their own password.</p></div>
+  </div><p class="small muted">After saving you can copy the login or send it on WhatsApp. No email is needed.</p></div>
   <div class="md-f"><button type="button" class="btn btn-ghost" data-act="close">Cancel</button><button class="btn btn-primary">${ic('plus',18)}${role==='manager'?'Add Event Admin':'Add Moi Collector'}</button></div></form>`)}
 /* as the owner types an email, show whether this person is already on Moi Point */
-document.addEventListener('input',e=>{const t=e.target;if(!t||(t.id!=='u_user'&&!/^t_user\d+$/.test(t.id)))return;const em=t.value.trim().toLowerCase(),ok=/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em),c=ok?linkCheck(em,''):{};
-  if(t.id==='u_user'){const box=document.getElementById('u_link'),nw=t.form&&t.form.querySelector('.u-new');if(!box)return;box.hidden=!c.link&&!c.err;box.innerHTML=c.link?`<div class="link-note">${ic('link',18)}<div><b>${esc(c.link.name)} is already on Moi Point</b><br>We will add the same person to the events you choose. They log in with their own password.</div></div>`:c.err?`<div class="note warn" style="padding:8px 12px">${ic('alert',16)}<div><p>${esc(c.err)}</p></div></div>`:'';if(nw){nw.hidden=!!c.link;nw.querySelectorAll('input').forEach(i=>i.disabled=!!c.link)}}
+document.addEventListener('input',e=>{const t=e.target;if(!t||(t.id!=='u_user'&&!/^t_user\d+$/.test(t.id)))return;const em=loginNorm(t.value,(realMe()||me).acc),ok=isEmailTxt(em)||isLoginId(em),c=ok?linkCheck(em,''):{};
+  if(t.id==='u_user'){const box=document.getElementById('u_link'),nws=t.form?[...t.form.querySelectorAll('.u-new')]:[];if(!box)return;box.hidden=!c.link&&!c.err;box.innerHTML=c.link?`<div class="link-note">${ic('link',18)}<div><b>${esc(c.link.name)} is already on Moi Point</b><br>We will add the same person to the events you choose. They log in with their own password.</div></div>`:c.err?`<div class="note warn" style="padding:8px 12px">${ic('alert',16)}<div><p>${esc(c.err)}</p></div></div>`:'';nws.forEach(nw=>{nw.hidden=!!c.link;nw.querySelectorAll('input').forEach(i=>i.disabled=!!c.link)})}
   else{const r=t.closest('.team-row');if(!r)return;let n=r.querySelector('.t-link');if(!n){n=document.createElement('div');n.className='t-link full';t.closest('.field').after(n)}n.innerHTML=c.link?`<div class="link-note">${ic('link',18)}<div><b>${esc(c.link.name)} is already on Moi Point</b><br>The same person will be added. Name, mobile and password are not needed.</div></div>`:'';['t_name','t_mob','t_pw'].forEach(k=>{const i=r.querySelector('#'+k+r.dataset.tr);if(i){i.disabled=!!c.link;const fl=i.closest('.field');if(fl)fl.hidden=!!c.link}})}});
 Object.assign(ACT,{userNew:b=>userModal(curEv,b&&b.dataset&&b.dataset.r),evcAll:b=>{const fs=b.closest('fieldset'),bx=[...fs.querySelectorAll('input[type=checkbox]')],on=bx.some(x=>!x.checked);bx.forEach(x=>x.checked=on);b.textContent=on?'Clear all':'Select all'}});
 Object.assign(FORMS,{user:f=>{const v=id=>{const el=f.querySelector('#u_'+id);return el?el.value.trim():''};const evs=[...f.querySelectorAll('input[name="u_ev"]:checked')].map(x=>x.value),role=v('role')==='manager'&&me.role==='admin'?'manager':'collector';
-    const un=v('user').toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(un))return bad(f,'u_user','Enter a valid email, like name@gmail.com');
-    let c=linkCheck(un,'');if(c.err)return bad(f,'u_user',c.err);let mob='';
+    if(!v('user')&&!v('name'))return bad(f,'u_name','Enter a name');
+    const c=loginRead(v('user'));if(c.err)return bad(f,'u_user',c.err);let mob='';
     if(!c.link){if(!v('name'))return bad(f,'u_name','Enter a name');mob=normMob(v('mobile'));if(!mobOk(mob))return bad(f,'u_mobile',MOBERR);const cm=linkCheck('',mob);if(cm.err)return bad(f,'u_mobile',cm.err);if(!pwOk(f.querySelector('#u_pw').value))return bad(f,'u_pw','Use 8 or more characters with letters and numbers, or tap Suggest a strong password')}
     if(!evs.length)return toast('Choose at least one event this person can work on','bad');
     {const pl=planOf(myAcc()),full=evs.find(eid=>!(c.link&&S.eventUsers.some(a=>a.event_id===eid&&a.user_id===c.link.id))&&helpersOf(eid)>=lim(pl.helpers));if(full)return limitHit('Helper limit',`Your plan allows ${pl.helpers} helper${pl.helpers>1?'s':''} per event and ${esc(S.events.find(e=>e.id===full).name)} already has them.`)}
     const acc=readAccess(f,'u');if(acc.err)return bad(f,acc.err[0],acc.err[1]);const perm=readPerm(f,'u');
-    let u=c.link,made=false;if(!u){u={id:uid('u'),acc:me.acc,name:v('name'),email:un,mobile:mob,username:un,role,status:'active'};setPw(u,f.querySelector('#u_pw').value);S.users.push(u);made=true}
+    const pw=(f.querySelector('#u_pw')||{}).value||'';let u=c.link,made=false;if(!u){u={id:uid('u'),acc:me.acc,name:v('name'),email:c.email,mobile:mob,username:c.id,role,status:'active'};setPw(u,pw);S.users.push(u);made=true}
     let add=0,upd=0;evs.forEach(eid=>{grantEv(eid,u,role,acc,perm)==='added'?add++:upd++});
     log(evs[0],made?'User created':'Helper linked',`${u.name} · ${ROLE[role]} · ${evs.length} event${evs.length>1?'s':''}${made?'':' · existing login'}`);save();closeModal();
-    toast(made?`Login created for ${u.name}`:upd&&!add?`${u.name} already had access. Role and access updated.`:`${u.name} was already on Moi Point. Added to ${add} event${add>1?'s':''}, no new login made.`,'good');render()},
+    toast(made?`Login created for ${u.name}`:upd&&!add?`${u.name} already had access. Role and access updated.`:`${u.name} was already on Moi Point. Added to ${add} event${add>1?'s':''}, no new login made.`,'good');render();if(made)loginCards([{name:u.name,role,mobile:mob,login:u.username,pw}])},
   assign:f=>{const uidv=f.querySelector('#as_user').value,role=f.querySelector('#as_role').value,u=S.users.find(x=>x.id===uidv);if(!u)return;const had=S.eventUsers.some(a=>a.event_id===curEv.id&&a.user_id===u.id);
     if(!had){const pl=planOf(myAcc());if(helpersOf(curEv.id)>=lim(pl.helpers))return limitHit('Helper limit',`Your plan allows ${pl.helpers} helper${pl.helpers>1?'s':''} per event.`)}
     const acc=readAccess(f,'as');if(acc.err)return bad(f,acc.err[0],acc.err[1]);grantEv(curEv.id,u,role,acc,readPerm(f,'as'));log(curEv.id,'Updated',`${u.name} given ${ROLE[role]} access`);save();closeModal();toast(had?'Access updated':'Access given','good');render()}});
@@ -162,10 +163,10 @@ Object.assign(FORMS,{user:f=>{const v=id=>{const el=f.querySelector('#u_'+id);re
 function readTeam(f){const mode=(f.querySelector('input[name="n_team"]:checked')||{}).value;if(mode!=='team')return {people:[],existing:[]};
   const people=[],seen=new Set();
   for(const r of f.querySelectorAll('.team-row')){const i=r.dataset.tr,v=id=>{const el=r.querySelector('#'+id+i);return el?el.value.trim():''};
-    const un=v('t_user').toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(un))return {err:['t_user'+i,'Enter a valid email, like name@gmail.com']};
-    if(seen.has(un))return {err:['t_user'+i,'This email is already added above']};seen.add(un);
-    const c=linkCheck(un,'');if(c.err)return {err:['t_user'+i,c.err]};const acc=readAccess(r,'t'+i);if(acc.err)return {err:acc.err};
-    const base={access:acc,perm:readPerm(r,'t'+i),username:un,role:v('t_role')||'collector',others:[...r.querySelectorAll(`input[name="t_oev${i}"]:checked`)].map(x=>x.value)};
+    if(!v('t_user')&&!v('t_name'))return {err:['t_name'+i,'Enter the helper’s name']};
+    const c=loginRead(v('t_user')),un=c.id||(c.link&&c.link.username)||'';if(c.err)return {err:['t_user'+i,c.err]};
+    if(seen.has(un))return {err:['t_user'+i,'This user ID is already added above']};seen.add(un);const acc=readAccess(r,'t'+i);if(acc.err)return {err:acc.err};
+    const base={access:acc,perm:readPerm(r,'t'+i),username:un,email:c.email||'',role:v('t_role')||'collector',others:[...r.querySelectorAll(`input[name="t_oev${i}"]:checked`)].map(x=>x.value)};
     if(c.link){people.push({...base,link:c.link.id,name:c.link.name});continue}
     const name=v('t_name'),mob=v('t_mob').replace(/\D/g,''),pw=(r.querySelector('#t_pw'+i)||{}).value||'';
     if(!name)return {err:['t_name'+i,'Enter the helper’s name']};if(!mobOk(mob))return {err:['t_mob'+i,MOBERR]};
@@ -179,17 +180,6 @@ function readTeam(f){const mode=(f.querySelector('input[name="n_team"]:checked')
   ['ue_name','ue_mobile','ue_email','ue_status'].forEach(k=>{const i=f.querySelector('#'+k);if(i)i.disabled=true});const pw=f.querySelector('#ue_pw');if(pw){const fl=pw.closest('.field');if(fl)fl.remove()}
   const b=f.querySelector('.md-b');if(b)b.insertAdjacentHTML('afterbegin',`<div class="link-note" style="margin-bottom:12px">${ic('link',18)}<div><b>${esc(u.name)} uses their own Moi Point login</b><br>You can change what they do on your events. Their name, number and password are theirs.</div></div>`)}}
 const staffUsers=()=>{const r=realMe();if(!r)return [];const ids=new Set(S.eventUsers.filter(a=>{const e=S.events.find(x=>x.id===a.event_id);return e&&e.acc===r.acc}).map(a=>a.user_id));return S.users.filter(u=>(u.acc===r.acc||ids.has(u.id))&&u.status!=='deleted')};
-
-/* ---------- message credits: the minimum stands out, quantity starts at 100 ---------- */
-function bqPrice(q){q=Math.max(0,Math.round(+q||0));const el=document.getElementById('bqPrice');if(el)el.innerHTML=q>=100?`${cr(q)} messages = <b>${fmt(priceOf(q).total)}</b> incl. GST`:`<span style="color:var(--bad)">${ic('alert',13)} Minimum 100 messages</span>`}
-function buyModal(){openModal(`${mh('Buy message credits','1 credit = 1 WhatsApp or SMS message = '+fmt(RATE())+' incl. GST')}<div class="md-b">
-  <div class="min-badge">${ic('alert',22)}<div>Minimum 100 messages per purchase<small>Pick a pack, or choose any number from 100 upwards.</small></div></div>${packsHtml()}
-  <form data-form="buyCustom" class="bq-row" style="margin-top:12px"><div class="field"><span>Or choose your own number of messages</span><div class="qstep"><button type="button" data-act="bqStep" data-d="-50" aria-label="50 fewer">−</button><input id="bq" type="number" min="100" step="1" inputmode="numeric" value="100" aria-label="Number of messages"><button type="button" data-act="bqStep" data-d="50" aria-label="50 more">+</button></div><div class="bq-price" id="bqPrice">${cr(100)} messages = <b>${fmt(priceOf(100).total)}</b> incl. GST</div></div><button class="btn btn-primary">Continue ${ic('arrow',16)}</button></form>
-  <p class="small muted">Current balance: <b>${cr(S.wallet.credits)}</b> credits. Credits work across all events in this account. New credits stay valid for <b>${cr(P().pricing.validDays)} days</b>, till <b>${dfmt(crValidTill())}</b>.</p>
-  <div class="note warn" style="padding:10px 12px">${ic('alert',18)}<div><b>No refunds</b><p>${NOREF}</p></div></div>
-  <div class="note info" style="padding:10px 12px">${ic('wallet',18)}<div><b>${cr(P().stock)} credits available from Moi Point</b><p>Buy any amount up to this.</p></div></div></div>`)}
-Object.assign(ACT,{bqStep:b=>{const i=document.getElementById('bq');if(!i)return;i.value=Math.max(100,Math.round((+i.value||0)/50)*50+ +b.dataset.d);bqPrice(i.value)}});
-document.addEventListener('input',e=>{if(e.target&&e.target.id==='bq')bqPrice(e.target.value)});
 
 /* ---------- website footer: any social platform Master Admin adds ---------- */
 const socOk=u=>/^https?:\/\/[^\s<>"']+$/i.test(String(u||''));
@@ -218,7 +208,7 @@ Object.assign(TA,{
 'How do you want to continue?':'எப்படித் தொடர விரும்புகிறீர்கள்?','Event owner':'நிகழ்வு உரிமையாளர்','You can switch any time from your account menu.':'கணக்கு மெனுவில் எப்போது வேண்டுமானாலும் மாற்றலாம்.','Switch role':'பங்கை மாற்று','Working as a helper':'உதவியாளராகச் செயல்படுகிறீர்கள்','Working as the event owner':'நிகழ்வு உரிமையாளராகச் செயல்படுகிறீர்கள்',
 'Send a message to your guests?':'விருந்தினர்களுக்குச் செய்தி அனுப்பலாமா?','Invitation':'அழைப்பிதழ்','Thank-you note':'நன்றிச் செய்தி','My own message':'என் சொந்தச் செய்தி','Not now':'இப்போது வேண்டாம்','Don’t ask again today':'இன்று மீண்டும் கேட்க வேண்டாம்',
 'Invite them to your next function, with date, place and a photo or video.':'அடுத்த விழாவுக்கு தேதி, இடம், புகைப்படம் அல்லது வீடியோவுடன் அழையுங்கள்.','Thank everyone who came and gave Moi.':'வந்து மொய் செய்த அனைவருக்கும் நன்றி சொல்லுங்கள்.','Write anything: a change of time, directions, a wish.':'எதையும் எழுதுங்கள்: நேர மாற்றம், வழி, வாழ்த்து.',
-'Next: choose who gets it → check the message → send on WhatsApp or SMS. 1 credit per message.':'அடுத்து: யாருக்கு என்று தேர்வு → செய்தியைச் சரிபார் → WhatsApp அல்லது SMS-ல் அனுப்பு. ஒரு செய்திக்கு 1 கிரெடிட்.',
+'Next: choose who gets it → check the message → send on WhatsApp or SMS.':'அடுத்து: யாருக்கு என்று தேர்வு → செய்தியைச் சரிபார் → WhatsApp அல்லது SMS-ல் அனுப்பு.',
 'Add Event Admin':'நிகழ்வு நிர்வாகியைச் சேர்','Add Moi Collector':'மொய் வசூலிப்பாளரைச் சேர்','Which events / functions?':'எந்த நிகழ்வுகள் / விழாக்கள்?','Select all':'அனைத்தும் தேர்வு','Clear all':'அனைத்தும் நீக்கு',
 'An Event Admin runs the event with you: entries, payments, expenses and helpers.':'நிகழ்வு நிர்வாகி உங்களுடன் நிகழ்வை நடத்துவார்: பதிவுகள், கட்டணங்கள், செலவுகள், உதவியாளர்கள்.','A Moi Collector takes Moi at the counter on the events you choose.':'நீங்கள் தேர்வு செய்யும் நிகழ்வுகளில் மொய் வசூலிப்பாளர் கவுண்டரில் மொய் பெறுவார்.',
 'If this email is already on Moi Point, the same person is added. No second login is made, and they keep their own password.':'இந்த மின்னஞ்சல் ஏற்கனவே மொய் பாயிண்டில் இருந்தால், அதே நபர் சேர்க்கப்படுவார். இரண்டாவது லாகின் உருவாகாது; அவருடைய கடவுச்சொல்லே இருக்கும்.',

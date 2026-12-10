@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { z } from 'zod';
-import { cfg } from './config';
+import { canSendCodes, cfg } from './config';
 import { MessagesService } from './messages.service';
 import { OtpService } from './otp.service';
 import { mergePerson } from './people';
@@ -9,7 +9,7 @@ import { PrismaService, Tx } from './prisma.service';
 import { isDataImage, StorageService } from './storage.service';
 import { StreamService } from './stream.service';
 import { fail, fmt, maskMob, mobOk, normMob, nowT, today, uid } from './util';
-import { spendCredit } from './wallet';
+import { monthlyLimit, OVER_LIMIT, takeMessage } from './wallet';
 
 const LIMIT = cfg.devTools ? 500 : 30;
 const GUEST_CODES_PER_HOUR = 300;
@@ -80,7 +80,7 @@ export class PublicController {
     return { event: this.publicEvent(ev), account: a ? this.publicAccount(a) : null };
   }
 
-  /** C8. The guest's code is paid from the family's credits, as the report describes. */
+  /** C8. The guest's code counts towards the family's monthly messages. */
   @Throttle({ default: { limit: LIMIT, ttl: 60000 } })
   @Post('otp/send')
   @HttpCode(200)
@@ -90,13 +90,14 @@ export class PublicController {
     if (!mobOk(m)) fail('Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9)');
     const ev = await this.prisma.event.findUnique({ where: { id: b.eventId } });
     if (!ev || ev.deleted || !['active', 'completed'].includes(ev.status)) return fail('This event link isn’t active');
+    if (!canSendCodes()) fail('We can’t send the code right now. Please give your Moi at the counter.', 503);
     if ((await this.prisma.account.findUnique({ where: { id: ev.accountId }, select: { status: true } }))?.status === 'suspended') fail('This event is paused. Please give your Moi at the counter.');
-    // a public page could be used to burn a family's credits, so each function has an hourly ceiling
+    // a public page could be used to burn a family's monthly messages, so each function has an hourly ceiling
     const recent = await this.prisma.otpCode.count({ where: { purpose: 'guest', scope: ev.id, createdAt: { gte: new Date(Date.now() - 3600e3) } } });
     if (recent >= GUEST_CODES_PER_HOUR) fail('Too many codes right now. Please give your Moi at the counter.', 429);
     const code = await this.otp.issue('guest', m, ev.id);
     const text = `${code} is your Moi Point code for ${(ev.data as any).name}. Don’t share it. It expires in 10 minutes.`;
-    const id = await this.prisma.$transaction(async (tx) => this.chargeAndQueue(tx, ev, { trigger: 'C8', channel: 'SMS', to: m, text, vars: { otp: code, event: (ev.data as any).name }, shownText: `Verification code sent to +91 ${maskMob(m)}` }));
+    const id = await this.prisma.$transaction(async (tx) => this.countAndQueue(tx, ev, { trigger: 'C8', channel: 'SMS', to: m, text, vars: { otp: code, event: (ev.data as any).name }, shownText: `Verification code sent to +91 ${maskMob(m)}` }));
     if (!id) fail('We can’t send the code right now. Please give your Moi at the counter.', 402);
     this.messages.deliver([id!]);
     return { ok: true, ...(cfg.devTools ? { devCode: code } : {}) };
@@ -110,22 +111,20 @@ export class PublicController {
     return { ticket: await this.otp.check('guest', normMob(b.mobile), b.eventId, b.code) };
   }
 
-  /** Spends one of the family's credits and queues the message. Returns null when none are left. */
-  private async chargeAndQueue(tx: Tx, ev: any, m: { trigger: string; channel: string; to: string; text: string; vars?: any; shownText?: string; mid?: string }) {
+  /** Counts one of the family's monthly messages and queues it. Returns null when the limit is reached. */
+  private async countAndQueue(tx: Tx, ev: any, m: { trigger: string; channel: string; to: string; text: string; vars?: any; shownText?: string; mid?: string }) {
     const rev = await this.messages.bump(tx);
     const a = await tx.account.findUnique({ where: { id: ev.accountId } });
     const pricing: any = (await tx.platformDoc.findUnique({ where: { key: 'pricing' } }))?.data ?? {};
     const w: any = a?.wallet;
     const nid = uid('n');
-    if (!a || !spendCredit(w, +pricing.validDays || 365)) {
+    if (!a || !takeMessage(w, monthlyLimit(pricing), ev.id)) {
       await tx.notification.create({
-        data: { id: nid, accountId: ev.accountId, eventId: ev.id, channel: m.channel, status: 'Not sent · no credits', dispatchedAt: new Date(), rev, data: { id: nid, eid: ev.id, channel: m.channel, to: m.to, text: m.shownText ?? m.text, status: 'Not sent · no credits', at: Date.now(), mid: m.mid ?? null } },
+        data: { id: nid, accountId: ev.accountId, eventId: ev.id, channel: m.channel, status: OVER_LIMIT, dispatchedAt: new Date(), rev, data: { id: nid, eid: ev.id, channel: m.channel, to: m.to, text: m.shownText ?? m.text, status: OVER_LIMIT, at: Date.now(), mid: m.mid ?? null } },
       });
       this.stream.publish([ev.accountId], Number(rev));
       return null;
     }
-    w.usage = w.usage || {};
-    w.usage[ev.id] = (w.usage[ev.id] || 0) + 1;
     await tx.account.update({ where: { id: a.id }, data: { wallet: w, rev } });
     await tx.notification.create({
       data: { id: nid, accountId: ev.accountId, eventId: ev.id, channel: m.channel, status: 'Sent', dispatchedAt: new Date(), rev, data: { id: nid, eid: ev.id, channel: m.channel, to: m.to, text: m.shownText ?? m.text, status: 'Sent', at: Date.now(), mid: m.mid ?? null, cat: 'util' } },
@@ -152,7 +151,7 @@ export class PublicController {
     if (!(await this.otp.peek('guest', mobile, b.eventId, b.ticket))) fail('Please confirm your mobile again.', 401);
     // the screenshot goes straight into a page the family opens, so only a real image is kept
     if (b.shot && !isDataImage(b.shot)) fail('Attach the payment screenshot as a photo.');
-    // each entry uses one of the family's credits, so one confirmed mobile can't keep adding them
+    // each entry sends a message from the family's monthly count, so one confirmed mobile can't keep adding them
     const mine = await this.prisma.moi.count({ where: { eventId: b.eventId, mobile, createdAt: { gte: new Date(Date.now() - 3600e3) } } });
     if (mine >= GUEST_ENTRIES_PER_HOUR) fail('Too many entries from this number. Please give your Moi at the counter.', 429);
     const ev = await this.prisma.event.findUnique({ where: { id: b.eventId } });
@@ -190,8 +189,8 @@ export class PublicController {
       await tx.audit.create({ data: { id: auditId, accountId: ev.accountId, eventId: ev.id, rev, data: { id: auditId, acc: ev.accountId, uid: null, at: new Date().toISOString(), user: 'Guest (QR page)', role: 'Guest', eid: ev.id, action: 'Moi added', detail: `${fmt(b.amount)} from ${c.name}` } } });
       const lang = d.lang === 'en' ? 'en' : 'ta';
       const text = QRMSG[status][lang](m, d);
-      const msg = await this.chargeAndQueue(tx, ev, { trigger: TRIGGER[status], channel: 'WhatsApp', to: mobile, text, vars: { guest: c.name, amount: fmt(b.amount), event: d.name, receipt: code }, mid: id });
-      m.notified = [{ channel: 'WhatsApp', status: msg ? 'Sent' : 'Not sent · no credits' }];
+      const msg = await this.countAndQueue(tx, ev, { trigger: TRIGGER[status], channel: 'WhatsApp', to: mobile, text, vars: { guest: c.name, amount: fmt(b.amount), event: d.name, receipt: code }, mid: id });
+      m.notified = [{ channel: 'WhatsApp', status: msg ? 'Sent' : OVER_LIMIT }];
       await tx.moi.update({ where: { id }, data: { data: m } });
       return { m, msg, rev };
     });
@@ -231,6 +230,7 @@ export class PublicController {
     const { mobile } = parse(z.object({ mobile: z.string() }), body);
     const m = normMob(mobile);
     if (!mobOk(m)) fail('Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9)');
+    if (!canSendCodes()) fail('We can’t send the code right now. Please call or WhatsApp us instead.', 503);
     const code = await this.otp.issue('lead', m);
     await this.messages.sendPlatform({ trigger: 'M3', channel: 'SMS', to: m, text: `${code} is your Moi Point code. Don't share it. It expires in 10 minutes.`, vars: { otp: code } });
     return { ok: true, ...(cfg.devTools ? { devCode: code } : {}) };

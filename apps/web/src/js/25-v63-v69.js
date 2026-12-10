@@ -138,16 +138,6 @@ ACT.ivGeo=b=>{if(!navigator.geolocation)return toast('This device can’t share 
 /* ---------- after a new event is created: offer to send an invitation ---------- */
 {const _es=FORMS.evSave;FORMS.evSave=function(f){const isNew=f&&f.dataset&&!f.dataset.edit,before=new Set(S.events.map(e=>e.id));const r=_es.apply(this,arguments);
   if(isNew){const ne=S.events.find(e=>!before.has(e.id));if(ne&&!document.querySelector('form.ewz'))setTimeout(()=>{if(!document.querySelector('.md form.ewz,#onlPop'))ivAsk(ne.id)},900)}return r}}
-function ivAsk(eid){const ev=S.events.find(e=>e.id===eid);if(!ev)return;curEv=ev;const c=ivState(ev);const A=myAcc(),cr=A?walletSync(A.wallet).credits:0,gn=myGuests().filter(g=>g.mobile).length;
-  const t=(ev.type||'').toLowerCase(),pick=/birth/.test(t)?['birthday','cradle','rings','watercolor','starry','marigold']:/house|griha/.test(t)?['housewarming','kasavu','gopuram','banana','marigold','mandala']:/valai|seeman|baby/.test(t)?['bangles','cradle','lotus','turmeric','watercolor','marigold']:/puberty|manjal|ear/.test(t)?['turmeric','bangles','lotus','marigold','banana','gopuram']:['starry','sunflower','palace','phototop','gopuram','blueframe'];
-  c.tpl=pick[0];save();
-  openModal(`${mh('Send an invitation to your guests?',esc(ev.name)+' is ready')}<div class="md-b stack" style="gap:14px">
-    <p class="small muted">Pick a card. Your function name, date, venue and photo are already on it. You can change the words later in <b>Invitation card</b>.</p>
-    <div class="iv-ask-grid">${pick.map(k=>`<button type="button" class="iv-tile ${c.tpl===k?'on':''}" data-act="ivAskPick" data-k="${k}"><span class="iv-mini"><span class="iv-mini-in">${ivcHtml(ev,c,{tpl:k,size:'card',mini:1})}</span></span><b>${esc(iwOf(k).n)}</b></button>`).join('')}</div>
-    <div class="iv-ask-info"><span>${ic('users',16)} <b>${gn}</b> guest${gn===1?'':'s'} with a mobile number</span><span>${ic('wallet',16)} <b>${cr}</b> message credit${cr===1?'':'s'} available</span></div>
-    ${cr<=0?`<div class="note warn">${ic('alert',18)}<div><b>No credits left</b><p>Buy message credits to send on WhatsApp or SMS. You can still download the card and share it yourself.</p></div></div>`:''}
-  </div><div class="md-f iv-ask-f"><button type="button" class="btn btn-ghost" data-act="close">Not now</button><button type="button" class="btn btn-soft" data-act="ivAskEdit">${ic('edit',16)}Customise first</button><button type="button" class="btn btn-primary" data-act="ivAskSend">${ic('msg',16)}Choose guests & send</button></div>`,true);
-  setTimeout(()=>{ivMini();ivFit($('#modal'))},60)}
 Object.assign(ACT,{ivAskPick:b=>{const c=ivState(curEv);c.tpl=b.dataset.k;save();document.querySelectorAll('.iv-ask-grid .iv-tile').forEach(x=>x.classList.toggle('on',x.dataset.k===c.tpl))},
   ivAskEdit:()=>{closeModal();go(`ev-${curEv.id}-invite`)},
   ivAskSend:async b=>{const ev=curEv;b.disabled=true;b.innerHTML=`${ic('refresh',16)}Preparing card…`;let url=null;try{url=await ivPng(ev,'card')}catch(e){console.error(e)}closeModal();msgOpen({kind:'invite',ev:ev.id,img:url,aud:'all'})}});
@@ -256,7 +246,7 @@ document.addEventListener('keydown',e=>{if(!document.getElementById('c3Lb'))retu
 /* ===== V69: forgot password by mobile code · UPI QR made from the UPI ID ===== */
 setInterval(()=>{const b=document.getElementById('fpRe');if(b){const l=Math.max(0,Math.ceil((fp.next-Date.now())/1000));b.disabled=!!l;b.textContent=l?`Resend in ${l}s`:'Resend code'}},1000);
 /* the code can be typed or pasted: six digits verify straight away */
-document.addEventListener('input',e=>{const t=e.target;if(t&&t.id==='fp_code'&&t.value.replace(/\D/g,'').length===6&&t.form)t.form.requestSubmit()});
+document.addEventListener('input',e=>{const t=e.target;if(t&&['fp_code','otp_code','mq_code'].includes(t.id)&&t.value.replace(/\D/g,'').length===6&&t.form)t.form.requestSubmit()});
 Object.assign(TA,{
 'Confirm your registered mobile with a one-time code, then set a new password right here.':'பதிவு செய்த கைபேசி எண்ணை ஒருமுறை குறியீட்டால் உறுதிசெய்து, இங்கேயே புதிய கடவுச்சொல் அமையுங்கள்.',
 'Registered mobile number':'பதிவு செய்த கைபேசி எண்','Enter the mobile number you registered with this app. We send a verification code to it.':'இந்த ஆப்பில் பதிவு செய்த கைபேசி எண்ணை உள்ளிடுங்கள். அதற்கு சரிபார்ப்புக் குறியீடு அனுப்புவோம்.',
@@ -302,18 +292,18 @@ async function cmCard(){const ev=S.events.find(e=>e.id===inv.ev),ck=kindCard(inv
 {const _ck=ACT.cmKind;ACT.cmKind=b=>{if(inv._cardK){inv.img=null;inv._cardK=''}inv._noCard=0;_ck(b)}}
 Object.assign(ACT,{cmCardOff:()=>{msgSave();inv.img=null;inv._cardK='';inv._noCard=1;inviteModal()},
   cmCardChange:b=>{const ev=S.events.find(e=>e.id===inv.ev);if(!ev)return;closeModal();curEv=ev;const c=ivState(ev);c.kind=b.dataset.k;ivState(ev);save();go(`ev-${ev.id}-invite`)}});
-/* ---------- after creating an event: share popup with credits and guests ---------- */
-ivAsk=function(eid){const ev=S.events.find(e=>e.id===eid);if(!ev)return;curEv=ev;const c=ivState(ev);c.kind='invite';ivState(ev);const A=myAcc(),cr=A?walletSync(A.wallet).credits:0,gn=myGuests().filter(g=>g.mobile).length;
+/* ---------- after creating an event: share popup with guests ---------- */
+function ivAsk(eid){const ev=S.events.find(e=>e.id===eid);if(!ev)return;curEv=ev;const c=ivState(ev);c.kind='invite';ivState(ev);const left=msgLeft(S.wallet),gn=myGuests().filter(g=>g.mobile).length;
   const t=(ev.type||'').toLowerCase(),pick=/birth/.test(t)?['birthday','cradle','starry','watercolor','marigold','phototop']:/house|griha/.test(t)?['housewarming','kasavu','gopuram','banana','marigold','phototop']:/valai|seeman|baby|cradle/.test(t)?['bangles','cradle','lotus','turmeric','watercolor','phototop']:/puberty|manjal|ear/.test(t)?['turmeric','bangles','lotus','marigold','banana','gopuram']:['starry','phototop','palace','sunflower','gopuram','rings'];
-  c.tplK.invite=pick[0];ivState(ev);save();const need=gn;
+  c.tplK.invite=pick[0];ivState(ev);save();
   openModal(`${mh('Share the invitation',esc(ev.name)+' is ready')}<div class="md-b stack" style="gap:14px">
-    <div class="c3-askstat"><div><small>Message credits</small><b>${cr}</b></div><div><small>Guests with mobile</small><b>${gn}</b></div><div><small>Needed for WhatsApp</small><b>${need}</b></div></div>
-    <p class="small">Pick a card. Tap one to see it full screen. We will send the same card in this format to every guest you choose, on WhatsApp or SMS, using your credits. You can then see who opened it and who didn’t in <b>Messages sent</b>.</p>
+    <div class="c3-askstat"><div><small>Guests with mobile</small><b>${gn}</b></div><div><small>Messages left this month</small><b>${left===Infinity?'No limit':cr(left)}</b></div></div>
+    <p class="small">Pick a card. Tap one to see it full screen. We will send the same card in this format to every guest you choose, on WhatsApp or SMS, free. You can then see who opened it and who didn’t in <b>Messages sent</b>.</p>
     <div class="iv-ask-grid">${pick.map(k=>`<button type="button" class="iv-tile ${c.tplK.invite===k?'on':''}" data-act="ivAskPick" data-k="${k}"><span class="iv-mini"><span class="iv-mini-in">${ivcHtml(ev,c,{tpl:k,mini:1,kind:'invite'})}</span></span><b>${esc(iwOf(k).n)}</b></button>`).join('')}</div>
-    ${cr<need||cr<=0?`<div class="note warn">${ic('alert',18)}<div><b>${cr<=0?'No credits left':'Not enough credits for every guest'}</b><p>${cr<=0?'Buy message credits to send. You can still download the card and share it yourself.':`You can send to ${cr} guests now, or buy more credits.`} <button type="button" class="link" data-act="buyCredits">Buy credits</button></p></div></div>`:''}
+    ${left<gn||left<=0?`<div class="note warn">${ic('alert',18)}<div><b>${left<=0?'This month’s messages are used up':'Not enough messages left for every guest'}</b><p>${left<=0?'You can still download the card and share it yourself.':`You can send to ${cr(left)} guests this month. Call Moi Point if you need more.`}</p></div></div>`:''}
     ${gn?'':`<div class="note">${ic('users',18)}<div><b>No guests with a mobile number yet</b><p>Add guests first, then send the card to all of them.</p></div></div>`}
   </div><div class="md-f iv-ask-f"><button type="button" class="btn btn-ghost" data-act="close">Later</button><button type="button" class="btn btn-soft" data-act="ivAskGuests">${ic('users',16)}Add guests</button><button type="button" class="btn btn-soft" data-act="ivAskEdit">${ic('edit',16)}Edit card</button><button type="button" class="btn btn-primary" data-act="ivAskSend">${ic('msg',16)}Choose guests & send</button></div>`,true);
-  setTimeout(()=>{ivMini();try{mountQR($('#modal'))}catch(_){}ivFit($('#modal'))},60)};
+  setTimeout(()=>{ivMini();try{mountQR($('#modal'))}catch(_){}ivFit($('#modal'))},60)}
 Object.assign(ACT,{ivAskPick:b=>{const ev=curEv,c=ivState(ev);c.tplK.invite=b.dataset.k;ivState(ev);save();document.querySelectorAll('.iv-ask-grid .iv-tile').forEach(x=>x.classList.toggle('on',x.dataset.k===b.dataset.k));ivLight(ev,b.dataset.k)},
   ivAskGuests:()=>{const ev=curEv;closeModal();go('guests');setTimeout(()=>{try{ACT.gAdd({dataset:{ev:ev.id}})}catch(_){}},400)},
   ivAskSend:async b=>{const ev=curEv;b.disabled=true;b.innerHTML=`${ic('refresh',16)}Preparing card…`;let url=null;try{url=await ivPng(ev,'card','invite')}catch(e){console.error(e)}closeModal();msgOpen({kind:'invite',ev:ev.id,img:url,_cardK:url?'invite':'',aud:myGuests(ev.id).some(g=>g.mobile)?'ev':'all'})}});

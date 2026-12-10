@@ -2,9 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from './prisma.service';
 import { fail, otpCode, randomToken, sha256 } from './util';
 
-export type OtpPurpose = 'signup' | 'reset' | 'lead' | 'guest';
+/** login covers sign-up too: the same code opens an existing account or starts a new one. mobile confirms a number on the profile page. */
+export type OtpPurpose = 'login' | 'mobile' | 'reset' | 'lead' | 'guest';
 
-const SENDS_PER_HOUR: Record<OtpPurpose, number> = { signup: 5, reset: 3, lead: 3, guest: 3 };
+const SENDS_PER_HOUR: Record<OtpPurpose, number> = { login: 8, mobile: 5, reset: 3, lead: 3, guest: 3 };
 const MAX_TRIES = 5;
 const CODE_MINUTES = 10;
 const RESEND_SECONDS = 30;
@@ -26,7 +27,8 @@ export class OtpService {
         orderBy: { createdAt: 'desc' },
       });
       if (recent.length >= SENDS_PER_HOUR[purpose]) fail('Too many codes. Please try again after some time.', 429);
-      const gap = recent[0] ? (Date.now() - recent[0].createdAt.getTime()) / 1000 : Infinity;
+      // the wait stops people tapping Resend before the SMS lands. A code already used needs no wait
+      const gap = recent[0] && !recent[0].verifiedAt ? (Date.now() - recent[0].createdAt.getTime()) / 1000 : Infinity;
       if (gap < RESEND_SECONDS) fail(`Please wait ${Math.ceil(RESEND_SECONDS - gap)} seconds before asking for a new code.`, 429);
       const code = otpCode();
       await tx.otpCode.create({

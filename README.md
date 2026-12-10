@@ -43,19 +43,24 @@ To start over with clean demo data, stop the app and run `npm run reset`.
 
 ## What is real and what is simulated
 
-Real now: logins, sessions, password hashing, OTP checking, credits and prices, receipt numbers, live sync between devices, offline entries that survive a failed send, reminders and Moi Book on a timer, the Moi Book PDF, and file storage on disk.
+Real now: logins, sessions, password hashing, OTP checking, the monthly message limit, receipt numbers, live sync between devices, offline entries that survive a failed send, reminders and Moi Book on a timer, the Moi Book PDF, and file storage on disk.
 
 Simulated until the client's accounts are connected:
 
 | Service | Today | What connects it |
 | --- | --- | --- |
 | WhatsApp, SMS and email | Written to the Dev Outbox. OTP codes also show on screen | `MESSAGE_PROVIDER`, in `apps/api/src/messages.service.ts` |
-| Buying credits and plans | "Simulate payment" succeeds with no money | `PAYMENT_PROVIDER`, in `apps/api/src/account.controller.ts` |
+| OTP codes by SMS | Same as above | `MSG91_AUTHKEY` and `MSG91_OTP_TEMPLATE_ID` |
+| Paying for a plan | "Simulate payment" succeeds with no money | `PAYMENT_PROVIDER`, in `apps/api/src/account.controller.ts` |
 | Online Moi from guests | Simulated in testing, hidden in production | Same gateway |
 
 ## Connecting the client's services
 
 All settings live in `apps/api/.env`. See `apps/api/.env.example` for the full list. Never commit that file or paste keys in a chat.
+
+**Login codes by SMS.** Set `MSG91_AUTHKEY` and `MSG91_OTP_TEMPLATE_ID` from the MSG91 account, then restart the server. The template needs `##OTP##` in it and an approved DLT registration. Only the one-time codes go through MSG91; every other message still follows `MESSAGE_PROVIDER`.
+
+Until codes can really be sent, the app doesn't offer them. The login page shows the password form and Google, new accounts open with Google, and the guest QR page sends people to the counter. This switches over by itself once MSG91 or the webhook below is set.
 
 **Messages.** Set `MESSAGE_PROVIDER=webhook`, `MESSAGE_WEBHOOK_URL` and `MESSAGE_WEBHOOK_SECRET`. Each message is POSTed as JSON, with the secret in the `x-moipoint-secret` header:
 
@@ -86,6 +91,20 @@ A real install starts with no logins. Add the first Master Admin with the comman
 npm run admin:create -- "Full Name" name@example.com 9876543210
 ```
 
+## Who logs in how
+
+| Person | Logs in with |
+| --- | --- |
+| Owner (the family) | Mobile number and a 6-digit code. Email is optional. A password or Google also works |
+| Event Admin, Moi Collector | A user ID the app makes, such as `A1001/raj`, and the password on the card the owner shares. Older email logins still work |
+| Moi Point staff | Email and password, or Google for the one Master Admin |
+
+A code only opens an account whose owner has confirmed that number by code. A number typed during a Google sign-up is unconfirmed, because it could be a typing mistake. The owner confirms it once, from **My profile**. When support changes a customer's number, it counts as confirmed.
+
+## Messages are free, up to a monthly limit
+
+There are no credits to buy. Each family can send 2,000 WhatsApp and SMS messages a month, set by `MONTHLY_MESSAGES` in `apps/api/src/wallet.ts`. Master Admin changes it for everyone on the **Messages** page, where 0 means no limit. Past the limit, Moi entries are still saved but receipts aren't sent. Only the server counts. Balances from the old credit system stay in the database as history.
+
 ## Sign in with Google
 
 The login page shows **Continue with Google** once the four `FIREBASE_*` settings are filled in `apps/api/.env`. Google gives the browser a token, and the server checks it against Google's published keys: the signature, the project, the time and a verified email. Then it opens the same session a password login does.
@@ -113,7 +132,7 @@ tests/   Server rules and real-browser tests.
 
 The screens work on one object, `S`, and call `save()` after each change. `90-server.js` loads `S` from the server, sends what changed after each save, and merges in what other devices changed. The screens never needed to know.
 
-The server treats every browser as untrusted. It decides who sees what (`whereFor` in `sync.service.ts`) and checks every write against the person's role. It alone hands out receipt numbers, charges credits and checks OTP codes.
+The server treats every browser as untrusted. It decides who sees what (`whereFor` in `sync.service.ts`) and checks every write against the person's role. It alone hands out receipt numbers, counts messages and checks OTP codes.
 
 `npm run build:web` rebuilds the page after a change in `apps/web/src`.
 
@@ -133,9 +152,10 @@ They run on a throwaway database, so your data is safe. The browser tests use th
 
 - Receipt numbers are sequential, so someone could walk through the public receipt check pages. Mobile numbers are masked there, but names and amounts show. A random link in the QR would close this.
 - A device receives its whole account history at login. This is fine for family accounts, but Master Admin will need paging once there are many customers.
-- The password hint on Forgot password shows the first and last two characters to anyone who knows the customer's email. It was agreed on the call, so it stays until Munees decides. Staff logins never show it, and Master Admin can switch it off for everyone.
-- Changing your email or mobile in Profile isn't confirmed by a code.
+- The password hint on Forgot password shows the first and last two characters to anyone who knows the customer's email. It isn't shown when someone types a mobile number. It was agreed on the call, so it stays until Munees decides. Staff logins never show it, and Master Admin can switch it off for everyone.
+- Changing your email in Profile isn't confirmed by a code. A changed mobile can't be used to log in by code until it is confirmed.
 - Staff roles are enforced for changes. Reading is not limited by role yet, so every staff login can read all customer data through the server, even where the screens hide it.
-- Two people editing the same record at the same moment: the last save wins. Receipt numbers and credits are protected from this.
+- Two people editing the same record at the same moment: the last save wins. Receipt numbers and message counts are protected from this.
 - Live updates and message retries assume one server process. Running several needs a shared message channel.
-- A message that fails after every retry keeps its credit. Refunding it is an open decision in the automation report.
+- A message that fails after every retry still counts towards the month.
+- With no provider connected, WhatsApp and SMS receipts still show as sent, delivered or read, though nothing goes out.

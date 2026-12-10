@@ -118,7 +118,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me){mpPul
 function mpApplyState(r){
   const st=r.state;MPS.rev=r.rev;MPS.scope=r.scope;if(r.cfg)MPS.cfg=r.cfg;
   /* with no gateway connected, online payment is not offered at all */
-  window.MP_NO_ONLINE=!(MPS.cfg.payments==='simulate'&&MPS.cfg.devTools);window.MP_BASE=MPS.cfg.base;mpDevLink();
+  window.MP_NO_ONLINE=!(MPS.cfg.payments==='simulate'&&MPS.cfg.devTools);window.MP_OTP=!!MPS.cfg.otp;window.MP_BASE=MPS.cfg.base;mpDevLink();
   if(!st.accounts||!st.accounts.length)st.accounts=[mpStubAccount()];
   S=st;initState();S.queue=S.queue||[];
   me=r.me?S.users.find(u=>u.id===r.me)||null:null;
@@ -182,10 +182,7 @@ async function mpFirebase(){if(mpFb)return mpFb;const [app,auth]=await Promise.a
 const MP_GERR={'auth/popup-closed-by-user':'Google sign-in was closed before it finished.','auth/cancelled-popup-request':'Google sign-in was closed before it finished.','auth/user-cancelled':'Google sign-in was cancelled.',
   'auth/popup-blocked':'Your browser blocked the Google window. Allow pop-ups for this site, then try again.','auth/network-request-failed':'No internet. Connect and try again.',
   'auth/unauthorized-domain':'Google sign-in isn’t allowed on this address yet. Moi Point needs to add it in Firebase.'};
-const mpGBtn=()=>`<p class="small muted center" style="margin:2px 0">or</p><button type="button" class="btn btn-ghost btn-block" data-act="googleLogin" style="min-height:52px;gap:10px">${MP_GLOGO}Continue with Google</button>`;
-{const _vg=vLogin;vLogin=function(){const h=_vg();if(!MPS.cfg.google)return h;return h.replace('</form>',`</form>${mpGBtn()}`)}}
-/* on sign-up too: an existing account signs straight in, and a new person carries on with their email filled in */
-{const _vs=vSignup;vSignup=function(){const h=_vs();if(!MPS.cfg.google||AUTH.step!=='mobile')return h;return h.replace(/(<form[^>]*data-form="otpSend"[\s\S]*?<\/form>)/,`$1${mpGBtn()}`)}}
+authGoogle=or=>!MPS.cfg.google?'':`${or?'<p class="small muted center" style="margin:2px 0">or</p>':''}<button type="button" class="btn btn-ghost btn-block" data-act="googleLogin" style="min-height:52px;gap:10px">${MP_GLOGO}Continue with Google</button>`;
 ACT.googleLogin=async b=>{if(!MPS.cfg.google||b.disabled)return;if(!online())return toast('No internet. Connect and try again.','bad');
   const rem=document.getElementById('l_rem'),remember=!rem||rem.checked,label=b.innerHTML;b.disabled=true;b.textContent='Signing in…';
   try{const {auth,m}=await mpFirebase();const p=new m.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});
@@ -197,14 +194,13 @@ ACT.googleLogin=async b=>{if(!MPS.cfg.google||b.disabled)return;if(!online())ret
     MPS.gsign=null;await mpLoggedIn(r,remember)}
   catch(e){toast(MP_GERR[e&&e.code]||(e&&e.status&&e.message)||'Google sign-in failed. Please try again.','bad')}
   finally{if(document.body.contains(b)){b.disabled=false;b.innerHTML=label}}};
-/* "Your details" for a Google sign-up: the email is Google's and locked, there is no password, and the mobile is asked here instead of by code */
+/* "Your details" for a Google sign-up: the email is Google's and locked, and the mobile is asked here instead of by code */
 {const _rg=render;render=function(){const out=_rg.apply(this,arguments);try{const g=MPS.gsign,f=document.querySelector('form[data-form=signup]');
   if(g&&f&&location.hash==='#signup'&&!f.dataset.google){f.dataset.google='1';
     const note=f.querySelector('p.small.muted');if(note)note.innerHTML=`Signed in with Google as <b>${esc(g.email)}</b>. Add your details to finish.`;
-    const e=f.querySelector('#su_email');if(e){e.value=g.email;e.readOnly=true;const after=e.closest('.field')?.nextElementSibling;if(after&&after.tagName==='P')after.textContent='You will log in with Continue with Google from next time.'}
+    const e=f.querySelector('#su_email');if(e){e.value=g.email;e.readOnly=true;const l=e.closest('.field')?.querySelector('span');if(l)l.textContent='Email'}
     const n=f.querySelector('#su_name');if(n&&!n.value&&g.name)n.value=g.name;
-    ['su_pw','su_pw2'].forEach(id=>{const x=f.querySelector('#'+id);const w=x&&(x.closest('.field')||x.closest('label'));if(w)w.hidden=true});
-    const pm=f.querySelector('#pwMeter');if(pm)pm.hidden=true;
+    const hn=f.querySelector('.su-helper');if(hn)hn.remove();
     const em=e&&e.closest('.field');if(em)em.insertAdjacentHTML('beforebegin',fld('Mobile number','su_mob','tel',true,'','inputmode="numeric" maxlength="10" placeholder="10-digit mobile" autocomplete="tel"','full'));
     const steps=document.querySelector('.su-steps');if(steps)steps.hidden=true}}catch(_){}return out}}
 
@@ -220,8 +216,8 @@ async function mpLoggedIn(r,remember){
     catch(_){if(me&&mpUnsent()){MPS.rev=0;MPS.scope='';MPS.ready=true;const u=me;me=null;loginAs(u,remember);mpStream();return mpSoon()}}}
   mpApplyState(r);const u=me;me=null;loginAs(u,remember);mpStream()}
 
-FORMS.login=async f=>{const id=f.querySelector('#l_user').value.trim().toLowerCase(),pw=f.querySelector('#l_pw').value,remember=f.querySelector('#l_rem').checked;
-  if(!needAll(f,[['l_user',!!id,'Enter your email'],['l_pw',!!pw,'Enter your password']]))return;
+FORMS.login=async f=>{const id=f.querySelector('#l_user').value.trim().toLowerCase(),pw=f.querySelector('#l_pw').value.trim(),remember=f.querySelector('#l_rem').checked;
+  if(!needAll(f,[['l_user',!!id,'Enter your mobile number, user ID or email'],['l_pw',!!pw,'Enter your password']]))return;
   const un=mpLock(f);try{const r=await mpApi('/api/auth/login',{email:id,password:pw,remember});AUTH.email='';await mpLoggedIn(r,remember)}
   catch(e){e.status===401?needAll(f,[['l_pw',false,e.message]]):toast(e.message,'bad')}finally{un()}};
 
@@ -230,19 +226,24 @@ ACT.logout=async()=>{await mpPush().catch(()=>{});if(mpUnsent())return toast('So
   try{[K,K+'-ts',MP_BASE_KEY,SK,'mp-lastuser'].forEach(k=>localStorage.removeItem(k));sessionStorage.removeItem(SK);sessionStorage.removeItem('mp-imp')}catch(_){}
   location.hash='home';location.reload()};
 
-sendOtp=async function(via){AUTH.via=via;try{const r=await mpApi('/api/auth/signup/otp',{mobile:AUTH.mobile});AUTH.code=r.devCode||'';AUTH.sent=Date.now();AUTH.step='otp';AUTH.sends++;toast('Code sent by SMS');render()}
-  catch(e){if(e.data&&e.data.login){AUTH.email='';toast(e.message,'bad');return go('login')}toast(e.message,'bad')}};
+sendOtp=async function(via){AUTH.via=via;MPS.gsign=null;const b=document.querySelector('form[data-form=otpSend] button.btn-primary,#otpRe');if(b)b.disabled=true;
+  try{const r=await mpApi('/api/auth/otp/send',{mobile:AUTH.mobile});AUTH.code=r.devCode||'';AUTH.sent=Date.now();AUTH.step='otp';AUTH.sends++;toast('Code sent by SMS');render();fpFocus('otp_code')}
+  catch(e){if(b)b.disabled=false;const f=document.querySelector('form[data-form=otpSend]');if(f&&e.data&&e.data.login)needAll(f,[['o_mobile',false,e.message]]);else toast(e.message,'bad')}};
 FORMS.otpVerify=async f=>{const c=f.querySelector('#otp_code').value.replace(/\D/g,'');if(!needAll(f,[['otp_code',c.length===6,'Enter the 6-digit code']]))return;
-  try{const r=await mpApi('/api/auth/signup/verify',{mobile:AUTH.mobile,code:c});AUTH.ticket=r.ticket;AUTH.step='profile';AUTH.verified=AUTH.mobile;imgBuf.su_photo=null;AUTH.state='Tamil Nadu';render()}
-  catch(e){needAll(f,[['otp_code',false,e.message]])}};
-FORMS.signup=async f=>{const v=id=>{const el=f.querySelector('#'+id);return el?el.value.trim():''};const name=v('su_name'),email=v('su_email').toLowerCase(),mob=AUTH.mobile,pw=(f.querySelector('#su_pw')||{}).value||'',pw2=(f.querySelector('#su_pw2')||{}).value||'';
+  const un=mpLock(f),remember=AUTH.remember!==false;
+  try{const r=await mpApi('/api/auth/otp/verify',{mobile:AUTH.mobile,code:c,remember});AUTH.code='';
+    /* no account on this number yet, so the same code carries on to "Your details" */
+    if(r.needsSignup){AUTH.ticket=r.ticket;AUTH.helper=!!r.helper;AUTH.step='profile';AUTH.verified=AUTH.mobile;imgBuf.su_photo=null;AUTH.state='Tamil Nadu';toast('Mobile confirmed. Add your details to open your account.','good');return location.hash==='#signup'?render():go('signup')}
+    AUTH.sends=0;AUTH.mobile='';await mpLoggedIn(r,remember)}
+  catch(e){e.status?needAll(f,[['otp_code',false,e.message]]):toast(e.message,'bad')}finally{un()}};
+FORMS.signup=async f=>{const v=id=>{const el=f.querySelector('#'+id);return el?el.value.trim():''};const name=v('su_name'),email=v('su_email').toLowerCase(),mob=AUTH.mobile;
   if(!mob||AUTH.verified!==mob||!AUTH.ticket){AUTH.step='mobile';return render()}
   const emOk=/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email);
-  if(!needAll(f,[['su_name',!!name,'Enter your name'],['su_email',emOk,!email?'Enter your email':'Enter a valid email, e.g. name@gmail.com'],['su_pw',pwOk(pw),'Use 8 or more characters with letters and numbers'],['su_pw2',!!pw2&&pw2===pw,!pw2?'Type the password again':'The two passwords are not the same'],['su_dist',!!v('su_dist'),'Add your district'],['su_city',!!v('su_city'),'Add your city or town'],['su_terms',f.querySelector('#su_terms').checked,'Please agree to the terms to continue']]))return;
+  if(!needAll(f,[['su_name',!!name,'Enter your name'],['su_email',!email||emOk,'Enter a valid email, e.g. name@gmail.com'],['su_dist',!!v('su_dist'),'Add your district'],['su_city',!!v('su_city'),'Add your city or town'],['su_terms',f.querySelector('#su_terms').checked,'Please agree to the terms to continue']]))return;
   const un=mpLock(f);
-  try{const r=await mpApi('/api/auth/signup',{mobile:mob,ticket:AUTH.ticket,name,email,password:pw,kind:v('su_kind'),biz:v('su_biz'),state:v('su_state'),district:v('su_dist'),city:v('su_city'),source:v('su_src'),photo:imgBuf.su_photo||null,lang:UIL==='ta'?'ta':'en'});
-    mpApplyState(r);try{localStorage.setItem(SK,me.id)}catch(_){}AUTH.step='mobile';AUTH.mobile='';AUTH.verified='';AUTH.ticket='';AUTH.sends=0;imgBuf.su_photo=null;
-    log(null,'Account created',`${myAcc().name} · ${v('su_city')}, ${v('su_dist')}, ${v('su_state')} · via ${myAcc().source}`);log(null,'Logged in',me.name);save();mpStream();toast(`Welcome, ${first(name)}! From next time, log in with ${email}.`);go('dashboard')}
+  try{const r=await mpApi('/api/auth/signup',{mobile:mob,ticket:AUTH.ticket,name,email,kind:v('su_kind'),biz:v('su_biz'),state:v('su_state'),district:v('su_dist'),city:v('su_city'),source:v('su_src'),photo:imgBuf.su_photo||null,lang:UIL==='ta'?'ta':'en'});
+    mpApplyState(r);try{localStorage.setItem(SK,me.id)}catch(_){}AUTH.step='mobile';AUTH.mobile='';AUTH.verified='';AUTH.ticket='';AUTH.helper=false;AUTH.sends=0;imgBuf.su_photo=null;
+    log(null,'Account created',`${myAcc().name} · ${v('su_city')}, ${v('su_dist')}, ${v('su_state')} · via ${myAcc().source}`);log(null,'Logged in',me.name);save();mpStream();toast(`Welcome, ${first(name)}! From next time, log in with your mobile number.`);go('dashboard')}
   catch(e){if(e.status===401){AUTH.step='mobile';toast(e.message,'bad');return render()}mpFormError(f,/email/i.test(e.message)?'su_email':null,e)}finally{un()}};
 /* a Google sign-up sends its details with the Google token instead of a mobile code */
 {const _su=FORMS.signup;FORMS.signup=async f=>{const g=MPS.gsign;if(!g)return _su(f);
@@ -255,10 +256,10 @@ FORMS.signup=async f=>{const v=id=>{const el=f.querySelector('#'+id);return el?e
   catch(e){un();if(e.status===401){MPS.gsign=null;AUTH.step='mobile';toast('Your Google sign-in timed out. Tap Continue with Google again.','bad');return render()}toast(e.message,'bad')}}}
 
 /* ---------- forgot password ---------- */
-FORMS.fpFind=async f=>{const e=f.querySelector('#fp_email').value.trim().toLowerCase(),ok=/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(e);
-  if(!needAll(f,[['fp_email',ok,!e?'Enter your email':'Enter a valid email']]))return;
-  try{const u=await mpApi('/api/auth/forgot/find',{email:e});fpClear(u);render();fpFocus('fp_mob')}catch(err){needAll(f,[['fp_email',false,err.message]])}};
-FORMS.fpMob=async f=>{const u=fp.u,m=normMob(f.querySelector('#fp_mob').value);if(!u)return render();if(!needAll(f,[['fp_mob',mobOk(m),MOBERR]]))return;fp.mob=m;
+FORMS.fpFind=async f=>{const t=f.querySelector('#fp_email').value.trim().toLowerCase(),mob=!t.includes('@')&&mobOk(normMob(t)),e=mob?normMob(t):t,ok=mob||e.includes('/')||/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(e);
+  if(!needAll(f,[['fp_email',ok,!e?'Enter your email or mobile number':'Enter a valid email or a 10-digit mobile number']]))return;
+  try{const u=await mpApi('/api/auth/forgot/find',{email:e});fpClear(u);render();if(!u.mobile)fpFocus('fp_mob')}catch(err){needAll(f,[['fp_email',false,err.message]])}};
+FORMS.fpMob=async f=>{const u=fp.u;if(!u)return render();const m=u.mobile||normMob(f.querySelector('#fp_mob').value);if(!u.mobile&&!needAll(f,[['fp_mob',mobOk(m),MOBERR]]))return;fp.mob=m;
   const ok=await fpOtpSend(f);if(!ok)return};
 fpOtpSend=async function(f){try{const r=await mpApi('/api/auth/forgot/send',{email:fp.u.email,mobile:fp.mob});fp.code=r.devCode||'';fp.sends++;fp.tries=0;fp.at=Date.now();fp.next=fp.at+30000;fp.step='otp';toast('Code sent by SMS');render();fpFocus('fp_code');return true}
   catch(e){if(f&&f.querySelector('#fp_mob'))needAll(f,[['fp_mob',false,e.message]]);else toast(e.message,'bad');return false}};
@@ -273,8 +274,24 @@ FORMS.resetPw=async f=>{const pw=f.querySelector('#rp_pw').value,pw2=f.querySele
   const un=mpLock(f);
   try{const r=await mpApi('/api/auth/reset',{email:fp.email,ticket:fp.ticket,password:pw});const email=fp.email;fp.resetTok='';fp.ticket='';fpClear();
     if(r.loggedIn){await mpLoggedIn(r,true);log(null,'Password changed',me.name);save();toast('Password changed. You are logged in.','good')}
-    else{AUTH.email=email;toast(r.error||'Password saved. Log in with your new password.','bad');go('login')}}
+    else{AUTH.email=email;AUTH.tab='pw';toast(r.error||'Password saved. Log in with your new password.','bad');go('login')}}
   catch(e){toast(e.message,'bad');if(e.status===401){fp.resetTok='';render()}}finally{un()}};
+
+/* ---------- confirming the mobile number of an account opened with Google ---------- */
+const mq={mob:'',code:''};
+const mobAskBox=()=>openModal(`${mh('Confirm your mobile number','After this you can log in with your number and a code')}${mq.sent?`<form data-form="mobCode" novalidate><div class="md-b stack" style="gap:12px">
+    <p class="muted">Enter the 6-digit code sent by SMS to <b data-noi18n>+91 ${esc(fmtMob(mq.mob))}</b></p>
+    ${mq.code?`<div class="note info" style="padding:10px 12px">${ic('msg',18)}<div><b>Demo code: ${mq.code}</b><p>In the live app this arrives by SMS.</p></div></div>`:''}
+    <label class="field" for="mq_code"><span>One-time code <i>*</i></span><input id="mq_code" class="otp-in otp-big" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••"></label></div>
+    <div class="md-f"><button type="button" class="btn btn-ghost" data-act="mobAsk">Change number</button><button class="btn btn-primary">Confirm</button></div></form>`
+  :`<form data-form="mobSend" novalidate><div class="md-b stack" style="gap:12px"><label class="field" for="mq_mob"><span>Mobile number <i>*</i></span>${mobIn('mq_mob',mq.mob||me.mobile,'placeholder="10-digit mobile" required')}</label><p class="small muted">We send a 6-digit code by SMS to confirm your number.</p></div>
+    <div class="md-f"><button type="button" class="btn btn-ghost" data-act="close">Cancel</button><button class="btn btn-primary">Send OTP</button></div></form>`}`);
+ACT.mobAsk=()=>{mq.sent=0;mq.code='';mobAskBox()};
+FORMS.mobSend=async f=>{const m=normMob(f.querySelector('#mq_mob').value);if(!needAll(f,[['mq_mob',mobOk(m),MOBERR]]))return;const un=mpLock(f);
+  try{const r=await mpApi('/api/auth/mobile/send',{mobile:m});mq.mob=m;mq.code=r.devCode||'';mq.sent=1;mobAskBox();fpFocus('mq_code')}catch(e){un();needAll(f,[['mq_mob',false,e.message]])}};
+FORMS.mobCode=async f=>{const c=f.querySelector('#mq_code').value.replace(/\D/g,'');if(!needAll(f,[['mq_code',c.length===6,'Enter the 6-digit code']]))return;const un=mpLock(f);
+  try{const r=await mpApi('/api/auth/mobile/verify',{mobile:mq.mob,code:c});mpPut('users',me.id,r.user);log(null,'Mobile number confirmed','+91 '+mq.mob);save();Object.assign(mq,{mob:'',code:'',sent:0});closeModal();toast('Mobile number confirmed. You can log in with it now.','good');render()}
+  catch(e){un();needAll(f,[['mq_code',false,e.message]])}};
 
 FORMS.pfPw=async f=>{if(me.role!=='admin'&&me.role!=='platform')return toast('Your event owner manages your password.','bad');const cur=f.querySelector('#pp_cur'),pw=f.querySelector('#su_pw').value,pw2=f.querySelector('#pp_pw2').value;
   if(!needAll(f,[...(cur?[['pp_cur',!!cur.value,'Enter your current password']]:[]),['su_pw',pwOk(pw),'Use 8 or more characters with letters and numbers'],['pp_pw2',!!pw2&&pw2===pw,!pw2?'Type the new password again':'The two passwords are not the same']]))return;
@@ -310,14 +327,11 @@ mpTrig('collected','C3');mpTrig('wpCash','C4');
 {const _iv=FORMS.invite;FORMS.invite=f=>{const img=inv.img,n0=S.notifications.length;
   const r=mpWith({trigger:'C11',kind:inv.kind},()=>_iv(f));
   const L=S.msgLog[0];if(L&&S.notifications.length>n0){if(img)L.img=img;S.notifications.slice(n0).forEach(n=>{n.logId=L.id});save()}return r}}
-rStat=function(L,r){if(r.st==='queue')return {s:'wait',t:0,why:'Waiting for internet'};if(r.st==='credit')return {s:'wait',t:0,why:'Waiting for credits'};
+rStat=function(L,r){if(r.st==='queue')return {s:'wait',t:0,why:'Waiting for internet'};if(r.st==='limit'||r.st==='credit')return {s:'fail',t:L.at,why:noSend(r.st)};
   if(r.ds)return {s:r.ds.s,t:r.ds.t,why:r.ds.s==='fail'?'Number not on '+(r.ch==='wa'?'WhatsApp':'SMS')+' or switched off':undefined};return {s:'sent',t:L.at}};
 async function mpCampaign(aud,ch,text,list){if(ch==='app')return;try{const r=await mpApi('/api/admin/campaign',{aud,ch,text,mobiles:list.map(x=>x.mobile).filter(Boolean)});if(r.skipped)toast(`${r.skipped} skipped: they have not agreed to offers`,'bad')}catch(e){toast(e.message,'bad')}}
 
-/* ---------- money: the server works out the price and adds the credits ---------- */
-ACT.buySim=async()=>{const q=buyQ,cc=buyCode,ok=document.getElementById('buy_ok');if(ok&&!ok.checked){const l=document.getElementById('buyOkL');if(l){l.classList.add('invalid');l.scrollIntoView({block:'center'});ok.addEventListener('change',()=>l.classList.remove('invalid'),{once:true})}return toast('Tick the box to agree to the no-refund terms','bad')}
-  try{const r=await mpApi('/api/credits/purchase',{accountId:curAcc().id,qty:q,code:cc?cc.c.code:null});mpPut('accounts',r.account.id,r.account);walletSync(curAcc().wallet);buyCode=null;log(null,'Credits purchased',`${cr(r.credits)} credits · ${fmt(r.total)}${cc?' · code '+cc.c.code:''}`);save();closeModal();toast(`${cr(r.credits)} credits added. Messages are ready to send.`);render();mpPull()}
-  catch(e){if(/available/.test(e.message))stockAlert(q,'pay');toast(e.message,'bad')}};
+/* ---------- money: the server works out the price ---------- */
 FORMS.planPay=async f=>{try{const k=f.dataset.k,r=await mpApi('/api/plan/pay',{plan:k});mpPut('accounts',r.account.id,r.account);log(null,'Plan changed',P().plans[k].name);save();closeModal();toast(`You are on the ${P().plans[k].name} plan till ${dfmt(r.account.sub.end)}`);render()}catch(e){toast(e.message,'bad')}};
 ACT.bookAgain=async b=>{try{await mpApi('/api/events/'+encodeURIComponent(b.dataset.id)+'/book',{});toast('Moi Book PDF sent again on WhatsApp','good');mpPull()}catch(e){toast(e.message,'bad')}};
 ACT.resetDemo=()=>toast('Sample data lives on the server now. Use npm run db:reset on the server to start over.','bad');
@@ -325,7 +339,7 @@ ACT.resetDemo=()=>toast('Sample data lives on the server now. Use npm run db:res
 /* ---------- guest QR page ---------- */
 const mpHasEvent=k=>{const t=decodeURIComponent(k).toUpperCase().replace(/^EV-(\d+)$/,'EV$1');return S.events.some(e=>(e.no&&e.no.toUpperCase()===t)||e.token===k||(e.oldNo&&e.oldNo.toUpperCase()===t))};
 const mpSeen=new Set();
-function mpAddPublic(r){if(r.account&&!S.accounts.some(a=>a.id===r.account.id)){S.accounts.push(r.account);walletSync(r.account.wallet)}if(r.event&&!S.events.some(e=>e.id===r.event.id))S.events.push(r.event)}
+function mpAddPublic(r){if(r.account&&!S.accounts.some(a=>a.id===r.account.id)){S.accounts.push(r.account)}if(r.event&&!S.events.some(e=>e.id===r.event.id))S.events.push(r.event)}
 {const _r=render;render=function(){const h=location.hash.slice(1)||'home';
   const k=h.startsWith('pay-')?h.slice(4):/^EV-?\d+$|^EV-\d{4}-\d+$/i.test(h)?h:null;
   if(k&&!mpHasEvent(k)&&!mpSeen.has(k)){mpSeen.add(k);mpApi('/api/public/event/'+encodeURIComponent(k)).then(r=>{mpAddPublic(r)}).catch(()=>{}).finally(()=>render());return}
@@ -354,8 +368,9 @@ lOtpSend=async function(){const o=lo;if(!o)return;if(o.sends>=3)return lOtpView(
 
 /* ---------- finding people beyond this device's own data ---------- */
 const mpLooked=new Set();let mpFindT=0;
-document.addEventListener('input',e=>{const t=e.target;if(!t||!me)return;const isEm=t.id==='u_user'||/^t_user\d+$/.test(t.id),isMob=t.id==='u_mobile'||/^t_mob\d+$/.test(t.id);if(!isEm&&!isMob)return;
-  const v=t.value.trim().toLowerCase(),ok=isEm?/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(v):mobOk(normMob(v));if(!ok||mpLooked.has(v))return;
-  clearTimeout(mpFindT);mpFindT=setTimeout(async()=>{mpLooked.add(v);try{const r=await mpApi('/api/people/find',isEm?{email:v}:{mobile:normMob(v)});if(r.user&&!S.users.some(u=>u.id===r.user.id)){S.users.push({...r.user,_ext:1});t.dispatchEvent(new Event('input',{bubbles:true}))}}catch(_){}},250)});
+document.addEventListener('input',e=>{const t=e.target;if(!t||!me)return;if(!(t.id==='u_user'||/^t_user\d+$/.test(t.id)))return;
+  /* an email, or a user ID from another family. This family's own people are already here */
+  const v=loginNorm(t.value,(realMe()||me).acc),ok=isEmailTxt(v)||(isLoginId(v)&&!v.startsWith(String((realMe()||me).acc).toLowerCase()+'/'));if(!ok||mpLooked.has(v))return;
+  clearTimeout(mpFindT);mpFindT=setTimeout(async()=>{mpLooked.add(v);try{const r=await mpApi('/api/people/find',{email:v});if(r.user&&!S.users.some(u=>u.id===r.user.id)){S.users.push({...r.user,_ext:1});t.dispatchEvent(new Event('input',{bubbles:true}))}}catch(_){}},250)});
 {const _lk=lookup;lookup=function(px,raw){_lk(px,raw);const mob=normMob(raw);if(!me||!mobOk(mob)||pplGet(mob)||mpLooked.has(mob))return;mpLooked.add(mob);
   mpApi('/api/people/lookup',{mobile:mob}).then(r=>{if(r.person){S.people[mob]=r.person;MPS.base.set('people/'+mob,hash(JSON.stringify(r.person)));_lk(px,raw)}}).catch(()=>{})}}

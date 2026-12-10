@@ -12,9 +12,9 @@ export interface StaffRole {
 
 const ROLES: Record<string, Omit<StaffRole, 'owner'>> = {
   owner: { pages: '*', money: true, contacts: true, guests: true, edit: true },
-  finance: { pages: ['overview', 'accounts', 'payments', 'subs', 'credits', 'cplan', 'coupons', 'plans', 'activity'], money: true, contacts: false, guests: false, edit: true },
+  finance: { pages: ['overview', 'accounts', 'payments', 'subs', 'credits', 'plans', 'activity'], money: true, contacts: false, guests: false, edit: true },
   support: { pages: ['overview', 'accounts', 'subs', 'events', 'logins', 'support', 'web', 'activity'], money: false, contacts: true, guests: false, edit: true },
-  marketing: { pages: ['overview', 'accounts', 'guests', 'web', 'campaigns', 'announce', 'coupons'], money: false, contacts: false, guests: true, edit: false },
+  marketing: { pages: ['overview', 'accounts', 'guests', 'web', 'campaigns', 'announce'], money: false, contacts: false, guests: true, edit: false },
 };
 
 /** Only the Owner role decides who can do what, and what the app tells people. */

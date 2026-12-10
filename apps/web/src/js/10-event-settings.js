@@ -122,18 +122,18 @@ function teamFields(){const ex=accUsers().filter(u=>u.role!=='admin'&&u.status==
     <label class="optcard"><input type="radio" name="n_team" value="team"><span class="tile-ic" style="margin:0">${ic('users',18)}</span><span><b>Add helpers</b><small>Moi Collectors or an Event Manager</small></span></label>
   </div>
   <div id="teamBox" class="stack" hidden style="gap:12px">
-    ${ex.length?`<div><span class="lbl">People already on Moi Point</span><div class="team-ex">${ex.map(u=>`<div class="team-exr"><label class="check"><input type="checkbox" name="t_ex" value="${u.id}"> <b>${esc(u.name)}</b> <span class="small muted">${esc(u.email||u.username)}</span></label><select name="t_exrole_${u.id}" aria-label="Role for ${esc(u.name)}"><option value="collector">Moi Collector</option>${me.role==='admin'?'<option value="manager">Event Manager</option>':''}</select></div>`).join('')}</div></div>`:''}
+    ${ex.length?`<div><span class="lbl">People already on Moi Point</span><div class="team-ex">${ex.map(u=>`<div class="team-exr"><label class="check"><input type="checkbox" name="t_ex" value="${u.id}"> <b>${esc(u.name)}</b> <span class="small muted">${esc(loginName(u))}</span></label><select name="t_exrole_${u.id}" aria-label="Role for ${esc(u.name)}"><option value="collector">Moi Collector</option>${me.role==='admin'?'<option value="manager">Event Manager</option>':''}</select></div>`).join('')}</div></div>`:''}
     <div id="teamRows" class="stack" style="gap:10px"></div>
     <button type="button" class="btn btn-soft" data-act="teamAdd">${ic('plus',18)}Add a new person</button>
-    <p class="small muted">Each person logs in with their own username and password and sees only the events you give them. A Moi Collector can add Moi and print receipts. An Event Manager can also verify payments, add expenses and see reports.</p>
+    <p class="small muted">Each person logs in with their own user ID and password and sees only the events you give them. A Moi Collector can add Moi and print receipts. An Event Manager can also verify payments, add expenses and see reports.</p>
   </div></fieldset>`}
 function teamRow(i){const others=accEvents().filter(e=>e.status!=='archived');
   return `<div class="team-row" data-tr="${i}"><div class="row-between"><b>Person ${i+1}</b><button type="button" class="icon-btn icon-sm" data-act="teamDel" aria-label="Remove this person">${ic('x',16)}</button></div>
   <div class="fields">${fld('Name','t_name'+i,'text',true,'','autocomplete="off" data-tn="'+i+'"')}${fld('Mobile number','t_mob'+i,'tel',true,'','inputmode="numeric" maxlength="10"')}
-  ${sel('Role','t_role'+i,me.role==='admin'?[['collector','Moi Collector'],['manager','Event Admin']]:[['collector','Moi Collector']],'collector')}${fld('Email (to log in)','t_user'+i,'email',true,'','autocomplete="off" autocapitalize="none" inputmode="email" placeholder="name@gmail.com"')}
-  ${fld('Password','t_pw'+i,'text',true,tok().slice(0,8),'autocomplete="off" minlength="6"')}${accessFields('t'+i,{mode:'always'})}${permFields('t'+i,'collector')}</div>
+  ${loginFld('t_user'+i)}
+  ${fld('Password','t_pw'+i,'text',true,pwGen(),'autocomplete="off" minlength="8"','full')}${sel('Role','t_role'+i,me.role==='admin'?[['collector','Moi Collector'],['manager','Event Admin']]:[['collector','Moi Collector']],'collector','full')}${accessFields('t'+i,{mode:'always'})}${permFields('t'+i,'collector')}</div>
   ${others.length&&me.role==='admin'?`<details class="more"><summary>Also give access to other events</summary><div class="team-ex">${others.map(e=>`<label class="check"><input type="checkbox" name="t_oev${i}" value="${e.id}"> ${esc(e.name)} <span class="small muted">· ${dfmt(e.date)}</span></label>`).join('')}</div></details>`:''}
-  <p class="small muted">Share the email and password with this person. Only you can change their password later.</p></div>`}
+  <p class="small muted">You can copy or send the user ID and password after saving. Only you can change their password later.</p></div>`}
 function readTeam(f){const mode=(f.querySelector('input[name="n_team"]:checked')||{}).value;if(mode!=='team')return {people:[],existing:[]};
   const people=[],taken=new Set(S.users.map(u=>u.username));
   for(const r of f.querySelectorAll('.team-row')){const i=r.dataset.tr,v=id=>r.querySelector('#'+id+i).value.trim();
@@ -145,14 +145,14 @@ function readTeam(f){const mode=(f.querySelector('input[name="n_team"]:checked')
     people.push({access:acc,perm:readPerm(r,'t'+i),name,mobile:mob,username:un,pw,role:v('t_role'),others:[...r.querySelectorAll(`input[name="t_oev${i}"]:checked`)].map(x=>x.value)})}
   const existing=[...f.querySelectorAll('input[name="t_ex"]:checked')].map(x=>({id:x.value,role:f.querySelector(`select[name="t_exrole_${x.value}"]`).value}));
   return {people,existing}}
-function msgOptions(e){const n=(e&&e.notify)||{wa:true,sms:true},s=crState();
+function msgOptions(e){const n=(e&&e.notify)||{wa:true,sms:true},s=msgState();
   return `<fieldset class="full msg-opt"><legend class="lbl">Send messages to contributors?</legend>
-  <p class="small muted">Each contributor gets their Moi receipt on WhatsApp or SMS. ${rateTxt()} from your credits. You can change this any time in Settings.</p>
+  <p class="small muted">Each contributor gets their Moi receipt on WhatsApp or SMS, free. You can change this any time in Settings.</p>
   <div class="optcards">
-    <label class="optcard"><input type="checkbox" id="n_wa" ${n.wa?'checked':''}><span class="tile-ic" style="margin:0">${ic('msg',18)}</span><span><b>WhatsApp receipt</b><small>${rateTxt()}</small></span></label>
-    <label class="optcard"><input type="checkbox" id="n_sms" ${n.sms?'checked':''}><span class="tile-ic" style="margin:0">${ic('phone',18)}</span><span><b>SMS receipt</b><small>${rateTxt()}</small></span></label>
+    <label class="optcard"><input type="checkbox" id="n_wa" ${n.wa?'checked':''}><span class="tile-ic" style="margin:0">${ic('msg',18)}</span><span><b>WhatsApp receipt</b><small>Free</small></span></label>
+    <label class="optcard"><input type="checkbox" id="n_sms" ${n.sms?'checked':''}><span class="tile-ic" style="margin:0">${ic('phone',18)}</span><span><b>SMS receipt</b><small>Free</small></span></label>
   </div>
-  <p class="small msg-bal ${s}">${ic(s==='ok'?'check':'alert',14)} ${cr(S.wallet.credits)} credits available${s==='ok'?'':s==='low'?' · running low':' · buy credits before the function'}</p>
+  ${limitNote(s)}
   </fieldset>`}
 function voiceOptions(e,px){const c=voiceCfg(e);if(!feat('voice',e&&e.acc?e:null))return `<div class="note warn full">${ic('speaker',20)}<div><b>Voice announcement is not in your plan</b><p>Move to a plan with voice to have each Moi spoken aloud at the counter. <a class="link" href="#plan">See plans</a></p></div></div>`;
   const acts=c.acts||{};
@@ -180,7 +180,7 @@ function vSettings(ev){
     ${me.role==='admin'?`<div class="side-sep" style="margin:16px 0"></div><h3 style="margin-bottom:10px">Danger zone</h3><div class="btn-row">${ev.status!=='archived'&&ev.status!=='void'?`<button class="btn btn-ghost btn-sm" data-act="evArchive">Archive event</button>`:''}${ev.status==='void'?'':`<button class="btn btn-danger btn-sm" data-act="evDel">${ic('x',16)}Void event</button>`}</div>`:''}</section>
   <section class="card pad"><div class="card-h"><h3>Activity log</h3><a class="btn btn-ghost btn-sm" href="#audit">All activity</a></div>${auditView(visibleLogs(),ev.id)}</section></div>`;
 }
-const ALCAT=[['all','All','clock'],['moi','Moi','gift'],['pay','Payments','card'],['money','Expenses & payouts','wallet'],['team','Team & access','users'],['event','Event settings','sliders'],['login','Logins','lock'],['other','Credits & reminders','bell']];
+const ALCAT=[['all','All','clock'],['moi','Moi','gift'],['pay','Payments','card'],['money','Expenses & payouts','wallet'],['team','Team & access','users'],['event','Event settings','sliders'],['login','Logins','lock'],['other','Messages & reminders','bell']];
 function alCat(a){const x=a.action,d=(a.detail||'').toLowerCase();
   if(['Moi added','Marked returned','Receipt printed','Moi book exported'].includes(x))return 'moi';
   if(x==='Payment verified'||x==='Payment rejected')return 'pay';

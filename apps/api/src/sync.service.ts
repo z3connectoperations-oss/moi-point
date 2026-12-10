@@ -8,8 +8,8 @@ import { Scope, ScopeService } from './scope.service';
 import { mayWriteDoc, StaffRole, staffRole } from './staff';
 import { StorageService } from './storage.service';
 import { StreamService } from './stream.service';
-import { fail, hashPassword, mobOk, pwHintFields, pwOk, uid } from './util';
-import { addCredits, spendCredit, walletSync } from './wallet';
+import { fail, hashPassword, LOGIN_ID, mobOk, pwHintFields, pwOk, uid } from './util';
+import { monthlyLimit, OVER_LIMIT, takeMessage } from './wallet';
 
 interface Ctx {
   scope: Scope;
@@ -21,7 +21,6 @@ interface Ctx {
   evNoMap: Map<string, string>;
   messages: string[];
   pricing: any;
-  validDays: number;
   scopeChanged: boolean;
   /** Set when Moi Point staff are saving, with what their role allows. */
   staff: StaffRole | null;
@@ -47,8 +46,6 @@ const NEEDS_EDIT_ROLE = new Set<Col>(['accounts', 'events', 'eventUsers', 'moi',
 const DEVICE_TRIGGERS = new Set(['C1', 'C2', 'C3', 'C4', 'C9', 'C11']);
 /** A phone offline can run ahead a little. A number far ahead would use up the event's receipt numbers. */
 const RECEIPT_AHEAD = 10000;
-/** Free credits cost real money once messages are live, so each account gets them for this many new events a month. */
-const FREE_EVENTS_PER_MONTH = 5;
 const CALENDAR_INVITES_PER_DAY = 20;
 const DAY = 864e5;
 
@@ -254,7 +251,7 @@ export class SyncService {
       async (tx) => {
         const rev = await this.messages.bump(tx);
         const pricing: any = (await tx.platformDoc.findUnique({ where: { key: 'pricing' } }))?.data ?? {};
-        const c: Ctx = { scope, rev, touched: new Set(), codeMap: new Map(), evNoMap: new Map(), messages: [], pricing, validDays: +pricing.validDays || 365, scopeChanged: false, staff };
+        const c: Ctx = { scope, rev, touched: new Set(), codeMap: new Map(), evNoMap: new Map(), messages: [], pricing, scopeChanged: false, staff };
         for (const col of PUSH_ORDER) {
           for (const ch of body.upserts.filter((u) => u.col === col)) results.push(await this.upsert(tx, c, col, String(ch.id), this.storage.externalize(ch.data)));
           for (const ch of body.deletes.filter((u) => u.col === col)) results.push(await this.remove(tx, c, col, String(ch.id)));
@@ -334,6 +331,7 @@ export class SyncService {
     const clean = { ...d };
     delete clean.pw;
     delete clean.pwh;
+    delete clean.mobConfirmed;
     const email = String(d.email || '').trim().toLowerCase() || null;
     const mobile = String(d.mobile || '').trim() || null;
     let role: string, status: string, accountId: string | null, platformRole: string | null;
@@ -373,18 +371,31 @@ export class SyncService {
         if (prev[k] === undefined) delete clean[k];
         else clean[k] = prev[k];
       }
+      // only a code confirms a number. When support changes it, they have already spoken to the owner
+      if (plat && before.role !== 'platform' && mobile && mobile !== before.mobile) clean.mobConfirmed = mobile;
+      else if (prev.mobConfirmed !== undefined) clean.mobConfirmed = prev.mobConfirmed;
+      if (status !== 'deleted' && before.role === 'admin' && before.email && !email && !before.passwordHash && clean.mobConfirmed !== mobile) {
+        return this.no('users', id, 'Keep an email, or confirm your mobile number first. You need one of them to log in.', before, s);
+      }
     }
 
     // with a Master Admin set on the server, nobody else can be given the Owner role
     if (role === 'platform' && platformRole === 'owner' && cfg.masterAdminEmail && email !== cfg.masterAdminEmail) {
       return this.no('users', id, 'Only the Master Admin can have the Owner role.', before, s);
     }
-    const username = String(d.username || email || id).toLowerCase();
+    let username = String(d.username || email || id).toLowerCase();
+    // an owner's username follows their email, so an address they gave up is free for its next user
+    if (before?.role === 'admin' && before.email && username === before.email && email !== before.email) username = (email || id).toLowerCase();
     if (status !== 'deleted') {
-      const clash = await tx.user.findFirst({ where: { id: { not: id }, deleted: false, OR: [...(email ? [{ email }] : []), { username }] } });
-      if (clash) return this.no('users', id, 'Another login already uses this email.', before, s);
+      // a helper's user ID is their family's customer number and a short name, such as a1001/raj
+      if (username.includes('/') && username !== before?.username && !(LOGIN_ID.test(username) && username.startsWith(`${String(accountId).toLowerCase()}/`))) {
+        return this.no('users', id, 'This user ID can’t be used. Use letters and numbers, like raj.', before, s);
+      }
+      const clash = await tx.user.findFirst({ where: { id: { not: id }, deleted: false, OR: [...(email ? [{ email }, { username: email }] : []), { username }, { email: username }] } });
+      if (clash) return this.no('users', id, username.includes('/') ? 'Another login already uses this user ID.' : 'Another login already uses this email.', before, s);
+      // one number opens one family's account, but the same person can help several families
       if (mobile && role !== 'platform') {
-        const mob = await tx.user.findFirst({ where: { id: { not: id }, mobile, deleted: false, role: { not: 'platform' }, status: { not: 'deleted' } } });
+        const mob = await tx.user.findFirst({ where: { id: { not: id }, mobile, deleted: false, role: { not: 'platform' }, status: { not: 'deleted' }, OR: [{ accountId }, ...(role === 'admin' ? [{ role: 'admin' }] : [])] } });
         if (mob) return this.no('users', id, 'Another login already uses this number.', before, s);
       }
     }
@@ -407,7 +418,7 @@ export class SyncService {
       for (const k of ['plan', 'status', 'owner', 'sub', 'grants']) data[k] = prev[k];
     }
     const cols: any = { name: String(d.name || before.name), status: plat ? d.status || before.status : before.status, plan: plat ? d.plan || before.plan : before.plan, ownerId: before.ownerId };
-    const row = await tx.account.update({ where: { id }, data: { ...cols, data, wallet: c.staff?.money && d.wallet ? d.wallet : (before.wallet as any), rev: c.rev } });
+    const row = await tx.account.update({ where: { id }, data: { ...cols, data, wallet: before.wallet as any, rev: c.rev } });
     c.touched.add(id);
     return this.yes('accounts', id, row, s);
   }
@@ -432,7 +443,6 @@ export class SyncService {
       const data = { ...d, no, token, status };
       delete data.oldNo;
       delete data.bookSent;
-      if (d.freeCr) await this.grantFreeCredits(tx, c, d.acc, d.name, no);
       const row = await this.write(tx, c, 'events', id, { accountId: d.acc, no, token, date: d.date ?? null, status }, data);
       s.eventIds.push(id);
       c.touched.add(d.acc);
@@ -444,25 +454,14 @@ export class SyncService {
     const prev: any = before.data;
     const status = EVENT_STATUS.has(d.status) ? d.status : before.status;
     const data = { ...d, acc: before.accountId, no: before.no, token: before.token, status };
-    // only the server writes these: when the Moi Book went out, old numbers, and credits already given
-    for (const k of ['bookSent', 'oldNo', 'freeCr']) {
+    // only the server writes these: when the Moi Book went out, and old numbers
+    for (const k of ['bookSent', 'oldNo']) {
       if (prev[k] === undefined) delete data[k];
       else data[k] = prev[k];
-    }
-    if (d.freeCr && !prev.freeCr && status !== 'draft') {
-      await this.grantFreeCredits(tx, c, before.accountId, d.name, before.no ?? id);
-      data.freeCr = d.freeCr;
     }
     const row = await this.write(tx, c, 'events', id, { accountId: before.accountId, no: before.no, token: before.token, date: d.date ?? before.date, status }, data);
     c.touched.add(before.accountId);
     return this.yes('events', id, row, s);
-  }
-
-  private async grantFreeCredits(tx: Tx, c: Ctx, accountId: string, name: string, no: string) {
-    const n = +c.pricing.evFree === 0 ? 0 : +c.pricing.evFree || 20;
-    if (!(n > 0)) return;
-    const given = await tx.creditTxn.count({ where: { accountId, ref: { startsWith: 'EVFREE-' }, createdAt: { gte: new Date(Date.now() - 30 * DAY) } } });
-    if (given < FREE_EVENTS_PER_MONTH) await this.grant(tx, c, accountId, n, 0, `Free credits · ${name}`, `EVFREE-${no}`);
   }
 
   private async upEventUser(tx: Tx, c: Ctx, id: string, d: any): Promise<Outcome> {
@@ -506,6 +505,8 @@ export class SyncService {
     if (!ev) return this.no('moi', id, 'That event doesn’t exist.', before, s);
     if (!this.can(s, ev)) return this.no('moi', id, 'You don’t have access to this event.', before, s);
     if (!MOI_STATUS.has(d.status) || (d.mode && !MOI_MODE.has(d.mode))) return this.no('moi', id, 'This change could not be saved.', before, s);
+    // every screen reads the guest's details, so one entry without them would break the app for the whole family
+    if (!d.c || typeof d.c !== 'object' || Array.isArray(d.c) || (d.amount != null && !Number.isFinite(+d.amount))) return this.no('moi', id, 'This entry has no guest details or amount, so it was not saved.', before, s);
 
     if (!before) {
       if (!['active', 'completed'].includes(ev.status)) return this.no('moi', id, 'This event isn’t taking Moi.', null, s);
@@ -612,7 +613,7 @@ export class SyncService {
     return this.yes('msgLog', id, row, s);
   }
 
-  /** A WhatsApp or SMS notification is a send request. This is the one place credits are charged. */
+  /** A WhatsApp or SMS notification is a send request. Each one counts towards the family's monthly messages. */
   private async upNotification(tx: Tx, c: Ctx, id: string, d: any): Promise<Outcome> {
     const s = c.scope;
     const before = await tx.notification.findUnique({ where: { id } });
@@ -637,10 +638,7 @@ export class SyncService {
       dispatchedAt = new Date();
       const acct = await tx.account.findUnique({ where: { id: accountId } });
       const w: any = acct?.wallet;
-      if (acct && spendCredit(w, c.validDays)) {
-        w.usage = w.usage || {};
-        const k = eventId || 'rem';
-        w.usage[k] = (w.usage[k] || 0) + 1;
+      if (acct && takeMessage(w, monthlyLimit(c.pricing), eventId || 'rem')) {
         await tx.account.update({ where: { id: accountId }, data: { wallet: w, rev: c.rev } });
         // only the app's own saved photos go to the provider, never an address someone typed
         const img = (log?.data as any)?.img;
@@ -650,10 +648,10 @@ export class SyncService {
           vars: data.vars ?? null, media, paidBy: 'customer', accountId, eventId, notificationId: id, logId,
         }));
       } else {
-        status = 'Not sent · no credits';
+        status = OVER_LIMIT;
         data.status = status;
         if (d.mid) await this.markMoiNotified(tx, c, accountId, d.mid, d.channel, status);
-        if (logId) await this.markLogNoCredit(tx, c, logId, String(d.to), d.channel);
+        if (logId) await this.markLogOverLimit(tx, c, logId, String(d.to), d.channel);
       }
       c.touched.add(accountId);
     } else if (wantsSend && d.channel === 'Email' && s.user?.email && d.to === s.user.email) {
@@ -684,13 +682,13 @@ export class SyncService {
     await tx.moi.update({ where: { id: moiId }, data: { data: d, rev: c.rev } });
   }
 
-  private async markLogNoCredit(tx: Tx, c: Ctx, logId: string, to: string, channel: string) {
+  private async markLogOverLimit(tx: Tx, c: Ctx, logId: string, to: string, channel: string) {
     const row = await tx.msgLog.findUnique({ where: { id: logId } });
     if (!row) return;
     const d: any = row.data;
     const ch = channel === 'WhatsApp' ? 'wa' : 'sms';
     const r = (d.recips || []).find((x: any) => x.mob === to && x.ch === ch);
-    if (r) r.st = 'credit';
+    if (r) r.st = 'limit';
     await tx.msgLog.update({ where: { id: logId }, data: { data: d, rev: c.rev } });
   }
 
@@ -784,16 +782,5 @@ export class SyncService {
         data: { passwordHash: await hashPassword(plain), data: { ...(u.data as object), ...pwHintFields(plain) }, rev: c.rev },
       });
     }
-  }
-
-  async grant(tx: Tx, c: { rev: bigint; validDays: number; touched: Set<string> }, accountId: string, qty: number, amount: number, kind: string, ref: string, code?: string | null, by?: string) {
-    const a = await tx.account.findUnique({ where: { id: accountId } });
-    if (!a) return;
-    const w: any = a.wallet;
-    addCredits(w, qty, amount, kind, ref, c.validDays, code);
-    walletSync(w, c.validDays);
-    await tx.account.update({ where: { id: accountId }, data: { wallet: w, rev: c.rev } });
-    await tx.creditTxn.create({ data: { accountId, qty, amount: Math.round(amount), kind, ref, code: code ?? null, by: by ?? null } });
-    c.touched.add(accountId);
   }
 }

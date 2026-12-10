@@ -1,11 +1,15 @@
 // Server rules. Each test here is something a real person might try, on purpose or by accident.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { BASE, collector, Device, manager, mobile, moiRecord, newCustomer, owner, staff, uniq, FUTURE } from './helpers.mjs';
+import { BASE, collector, Device, manager, mobile, moiRecord, newCustomer, owner, staff, uniq, used, FUTURE } from './helpers.mjs';
 
-const credits = async (d) => {
-  const r = await d.get('/api/state');
-  return r.json.state.accounts.find((a) => a.id !== 'A0' && (a.owner === r.json.me || a.id === d.accountId)).wallet.credits;
+/** Master Admin changes the monthly limit for every family, and puts it back afterwards. */
+const withLimit = async (n, fn) => {
+  const s = await staff();
+  const { pricing } = (await s.get('/api/state')).json.state.platform;
+  const set = (p) => s.post('/api/sync', { upserts: [], deletes: [], platform: { pricing: p } });
+  await set({ ...pricing, monthLimit: n });
+  try { await fn(); } finally { await set({ ...pricing, monthLimit: pricing.monthLimit ?? 2000 }); }
 };
 const outbox = async () => (await new Device().get('/api/dev/messages')).json.messages;
 
@@ -103,18 +107,25 @@ describe('who can change what', () => {
     assert.equal(r.ok, false);
   });
 
-  test('one customer cannot spend another customer’s credits', async () => {
+  test('one customer cannot send messages from another customer’s function', async () => {
     const a = await newCustomer();
     const r = await a.pushOne('notifications', uniq('n'), { eid: 'e2', channel: 'WhatsApp', to: '9876512345', text: 'spam', status: 'Sent', at: Date.now() });
     assert.equal(r.ok, false);
   });
 
-  test('nobody can give themselves credits', async () => {
+  test('nobody can reset their own monthly message count', async () => {
     const a = await newCustomer();
-    const before = await credits(a);
-    const acct = a.state.state.accounts[0];
-    await a.pushOne('accounts', acct.id, { ...acct, wallet: { ...acct.wallet, credits: 99999, batches: [{ id: 'b', qty: 99999, left: 99999, at: '2026-01-01', exp: '2099-01-01', kind: 'x' }] } });
-    assert.equal(await credits(a), before);
+    const id = uniq('e');
+    await a.pushOne('events', id, { id, acc: a.accountId, name: 'Fn', date: FUTURE, status: 'active', token: uniq('t') });
+    const n = uniq('n');
+    await a.pushOne('notifications', n, { id: n, eid: id, channel: 'SMS', to: '9876512345', text: 'x', status: 'Sent', at: Date.now() });
+    assert.equal(await used(a), 1);
+    const acct = (await a.get('/api/state')).json.state.accounts[0];
+    await a.pushOne('accounts', acct.id, { ...acct, wallet: { ...acct.wallet, month: { k: '2099-01', n: -5000 }, credits: 99999 } });
+    assert.equal(await used(a), 1);
+    await a.post('/api/sync', { upserts: [], deletes: [], platform: { pricing: { monthLimit: 0 } } });
+    const s = await staff();
+    assert.notEqual(s.state.state.platform.pricing.monthLimit, 0, 'only Master Admin sets the limit');
   });
 
   test('nobody can upgrade their own plan or unsuspend themselves', async () => {
@@ -274,7 +285,7 @@ describe('receipt numbers', () => {
   });
 });
 
-describe('credits and messages', () => {
+describe('messages and the monthly limit', () => {
   const send = (d, eid, over = {}) => {
     const id = uniq('n');
     return { id, res: d.pushOne('notifications', id, { id, eid, channel: 'WhatsApp', to: '9876512345', text: `Test ${id}`, status: 'Sent', at: Date.now(), trigger: 'C1', ...over }) };
@@ -285,54 +296,51 @@ describe('credits and messages', () => {
     return r.data;
   };
 
-  test('a new customer starts with 20 welcome credits', async () => {
-    assert.equal(await credits(await newCustomer()), 20);
-  });
-
-  test('a new event adds 20 free credits, once', async () => {
+  test('a new customer can send straight away, with nothing to buy', async () => {
     const a = await newCustomer();
-    const id = uniq('e');
-    const ev = { id, acc: a.accountId, name: 'Fn', date: FUTURE, status: 'active', token: uniq('t'), freeCr: 20 };
-    const made = await a.pushOne('events', id, ev);
-    assert.equal(await credits(a), 40);
-    await a.pushOne('events', id, { ...made.data, desc: 'edited' });
-    assert.equal(await credits(a), 40);
+    assert.equal(await used(a), 0);
+    assert.equal((await a.post('/api/credits/purchase', { accountId: a.accountId, qty: 100 })).status, 404, 'buying credits is gone');
   });
 
-  test('a message costs one credit and reaches the outbox', async () => {
+  test('a message counts once and reaches the outbox', async () => {
     const a = await newCustomer();
     const ev = await event(a);
     const { id, res } = send(a, ev.id);
     assert.equal((await res).data.status, 'Sent');
-    assert.equal(await credits(a), 19);
+    assert.equal(await used(a), 1);
     const m = (await outbox()).find((x) => x.notificationId === id);
     assert.equal(m.channel, 'WhatsApp');
     assert.equal(m.trigger, 'C1');
     assert.equal(m.paidBy, 'customer');
   });
 
-  test('sending the same message twice charges once and sends once', async () => {
+  test('sending the same message twice counts once and sends once', async () => {
     const a = await newCustomer();
     const ev = await event(a);
     const { id, res } = send(a, ev.id);
     const first = await res;
     await a.pushOne('notifications', id, first.data);
     await a.pushOne('notifications', id, { ...first.data, status: 'Sent' });
-    assert.equal(await credits(a), 19);
+    assert.equal(await used(a), 1);
     assert.equal((await outbox()).filter((x) => x.notificationId === id).length, 1);
   });
 
-  test('with no credits the message is not sent and the Moi is still saved', async () => {
+  test('past the monthly limit the message is not sent and the Moi is still saved', async () => {
     const a = await newCustomer();
+    const b = await newCustomer();
     const ev = await event(a);
-    for (let i = 0; i < 20; i++) await send(a, ev.id).res;
-    assert.equal(await credits(a), 0);
-    const m = moiRecord(ev.id);
-    assert.equal((await a.pushOne('moi', m.id, m)).ok, true);
-    const { id, res } = send(a, ev.id);
-    assert.equal((await res).data.status, 'Not sent · no credits');
-    assert.equal((await outbox()).filter((x) => x.notificationId === id).length, 0);
-    assert.equal(await credits(a), 0);
+    const evB = await event(b);
+    await withLimit(3, async () => {
+      for (let i = 0; i < 3; i++) assert.equal((await send(a, ev.id).res).data.status, 'Sent');
+      const m = moiRecord(ev.id);
+      assert.equal((await a.pushOne('moi', m.id, m)).ok, true);
+      const { id, res } = send(a, ev.id);
+      assert.equal((await res).data.status, 'Not sent · monthly limit reached');
+      assert.equal((await outbox()).filter((x) => x.notificationId === id).length, 0);
+      assert.equal(await used(a), 3);
+      assert.equal((await send(b, evB.id).res).data.status, 'Sent', 'another family is not affected');
+    });
+    assert.equal((await send(a, ev.id).res).data.status, 'Sent', 'a higher limit works at once');
   });
 
   test('a receipt quotes the final number if the server had to change it', async () => {
@@ -351,25 +359,6 @@ describe('credits and messages', () => {
     assert.ok(sent.text.includes(final), sent.text);
   });
 
-  test('buying credits uses the server’s price, whatever the browser says', async () => {
-    const a = await newCustomer();
-    const r = await a.post('/api/credits/purchase', { accountId: a.accountId, qty: 100, price: 1, total: 1 });
-    assert.equal(r.status, 200);
-    assert.equal(r.json.total, 200);
-    assert.equal(await credits(a), 120);
-  });
-
-  test('a discount code is applied by the server, and a fake one is refused', async () => {
-    const a = await newCustomer();
-    assert.equal((await a.post('/api/credits/purchase', { accountId: a.accountId, qty: 100, code: 'FREEMONEY' })).status, 400);
-    const r = await a.post('/api/credits/purchase', { accountId: a.accountId, qty: 100, code: 'MUHURTHAM20' });
-    assert.equal(r.json.total, 160);
-  });
-
-  test('you cannot buy credits for someone else’s account', async () => {
-    const a = await newCustomer();
-    assert.equal((await a.post('/api/credits/purchase', { accountId: 'A1001', qty: 100 })).status, 403);
-  });
 });
 
 describe('codes and passwords', () => {
@@ -380,21 +369,21 @@ describe('codes and passwords', () => {
     assert.equal(a.text, b.text);
   });
 
-  test('a sign-up code locks after five wrong tries', async () => {
+  test('a login code locks after five wrong tries', async () => {
     const d = new Device();
     const m = mobile();
-    const { json } = await d.post('/api/auth/signup/otp', { mobile: m });
-    for (let i = 0; i < 5; i++) await d.post('/api/auth/signup/verify', { mobile: m, code: '000000' });
-    const r = await d.post('/api/auth/signup/verify', { mobile: m, code: json.devCode });
+    const { json } = await d.post('/api/auth/otp/send', { mobile: m });
+    for (let i = 0; i < 5; i++) await d.post('/api/auth/otp/verify', { mobile: m, code: '000000' });
+    const r = await d.post('/api/auth/otp/verify', { mobile: m, code: json.devCode });
     assert.equal(r.status, 429);
   });
 
   test('a code works only once', async () => {
     const d = new Device();
     const m = mobile();
-    const { json } = await d.post('/api/auth/signup/otp', { mobile: m });
-    assert.equal((await d.post('/api/auth/signup/verify', { mobile: m, code: json.devCode })).status, 200);
-    assert.equal((await d.post('/api/auth/signup/verify', { mobile: m, code: json.devCode })).status, 400);
+    const { json } = await d.post('/api/auth/otp/send', { mobile: m });
+    assert.equal((await d.post('/api/auth/otp/verify', { mobile: m, code: json.devCode })).status, 200);
+    assert.equal((await d.post('/api/auth/otp/verify', { mobile: m, code: json.devCode })).status, 400);
   });
 
   test('sign-up needs a confirmed mobile', async () => {
@@ -405,14 +394,137 @@ describe('codes and passwords', () => {
   test('a code cannot be requested again within 30 seconds', async () => {
     const d = new Device();
     const m = mobile();
-    await d.post('/api/auth/signup/otp', { mobile: m });
-    assert.equal((await d.post('/api/auth/signup/otp', { mobile: m })).status, 429);
+    await d.post('/api/auth/otp/send', { mobile: m });
+    assert.equal((await d.post('/api/auth/otp/send', { mobile: m })).status, 429);
   });
 
-  test('a mobile that already owns an account cannot sign up again', async () => {
-    const r = await new Device().post('/api/auth/signup/otp', { mobile: '9840012345' });
-    assert.equal(r.status, 409);
-    assert.equal(r.json.login, true);
+  const codeFor = async (d, m) => (await d.post('/api/auth/otp/send', { mobile: m })).json.devCode;
+  const details = (over = {}) => ({ name: 'Mobile Only', kind: 'Family', state: 'Tamil Nadu', district: 'Madurai', city: 'Madurai', source: 'x', lang: 'en', ...over });
+
+  test('a code sent to an owner’s mobile logs them in, with no email or password', async () => {
+    const a = await newCustomer();
+    const d = new Device();
+    const r = await d.post('/api/auth/otp/verify', { mobile: a.mobile, code: await codeFor(d, a.mobile) });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.needsSignup, undefined);
+    assert.equal(r.json.me, a.state.me);
+    assert.equal((await d.get('/api/state')).json.me, a.state.me, 'the session stays');
+  });
+
+  test('a new mobile opens an account with no email and no password', async () => {
+    const d = new Device();
+    const m = mobile();
+    const v = await d.post('/api/auth/otp/verify', { mobile: m, code: await codeFor(d, m) });
+    assert.equal(v.json.needsSignup, true);
+    assert.equal(v.json.helper, false);
+    const r = await d.post('/api/auth/signup', { mobile: m, ticket: v.json.ticket, ...details() });
+    assert.equal(r.status, 200);
+    const me = r.json.state.users.find((u) => u.id === r.json.me);
+    assert.equal(me.email, '');
+    assert.equal(me.mobConfirmed, m);
+    assert.equal((await new Device().post('/api/auth/login', { email: m, password: '' })).status, 400, 'no password means no password login');
+    assert.equal((await new Device().post('/api/auth/login', { email: m, password: 'anything123' })).status, 401);
+    // two families with no email must not clash with each other
+    const d2 = new Device();
+    const m2 = mobile();
+    const v2 = await d2.post('/api/auth/otp/verify', { mobile: m2, code: await codeFor(d2, m2) });
+    assert.equal((await d2.post('/api/auth/signup', { mobile: m2, ticket: v2.json.ticket, ...details() })).status, 200);
+    // a password added later works with the mobile number
+    assert.equal((await d.post('/api/auth/password', { password: 'Added12345' })).status, 200);
+    assert.equal((await new Device().post('/api/auth/login', { email: `+91${m}`, password: 'Added12345' })).status, 200);
+  });
+
+  test('a number nobody confirmed opens no account by code', async () => {
+    const a = await newCustomer();
+    const s = await staff();
+    const u = (await s.get('/api/state')).json.state.users.find((x) => x.id === a.state.me);
+    const other = mobile();
+    // the page may say the number changed and is confirmed. Only a code can confirm it
+    const r = await a.pushOne('users', u.id, { ...u, mobile: other, mobConfirmed: other });
+    assert.notEqual(r.data.mobConfirmed, other);
+    const refused = await new Device().post('/api/auth/otp/send', { mobile: other });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.json.login, true);
+    // the owner confirms it from their profile
+    const sent = await a.post('/api/auth/mobile/send', { mobile: other });
+    assert.equal((await a.post('/api/auth/mobile/verify', { mobile: other, code: sent.json.devCode === '000000' ? '111111' : '000000' })).status, 400);
+    const ok = await a.post('/api/auth/mobile/verify', { mobile: other, code: sent.json.devCode });
+    assert.equal(ok.json.user.mobConfirmed, other);
+    const d = new Device();
+    assert.equal((await d.post('/api/auth/otp/verify', { mobile: other, code: await codeFor(d, other) })).json.me, u.id);
+    assert.equal((await a.post('/api/auth/mobile/send', { mobile: mobile() })).status, 409, 'a confirmed number is changed by support only');
+  });
+
+  test('only an owner confirms a number, and never one another family uses', async () => {
+    const a = await newCustomer();
+    const b = await newCustomer();
+    const s = await staff();
+    const row = (await s.get('/api/state')).json.state.users.find((x) => x.id === a.state.me);
+    const changed = mobile();
+    await a.pushOne('users', row.id, { ...row, mobile: changed });
+    assert.equal((await a.post('/api/auth/mobile/send', { mobile: b.mobile })).status, 409);
+    assert.equal((await (await collector()).post('/api/auth/mobile/send', { mobile: mobile() })).status, 403);
+    assert.equal((await new Device().post('/api/auth/mobile/send', { mobile: mobile() })).status, 401);
+    // when support changes the number, the owner can log in with it at once
+    const fixed = mobile();
+    await s.pushOne('users', row.id, { ...row, mobile: fixed });
+    assert.equal((await new Device().post('/api/auth/otp/send', { mobile: fixed })).status, 200);
+  });
+
+  test('a paused account or a disabled owner cannot get in with a code', async () => {
+    const a = await newCustomer();
+    const s = await staff();
+    const acct = (await s.get('/api/state')).json.state.accounts.find((x) => x.id === a.accountId);
+    await s.pushOne('accounts', a.accountId, { ...acct, status: 'suspended' });
+    const d = new Device();
+    const r = await d.post('/api/auth/otp/verify', { mobile: a.mobile, code: await codeFor(d, a.mobile) });
+    assert.equal(r.status, 403);
+    assert.equal((await d.get('/api/state')).json.me, null);
+    await s.pushOne('accounts', a.accountId, { ...acct, status: 'active' });
+  });
+
+  test('Moi Point staff and helpers never log in with a mobile code', async () => {
+    const s = new Device();
+    await s.login('finance@moipoint.in', 'finance123');
+    const desk = s.state.state.users.find((u) => u.id === s.state.me);
+    const v = new Device();
+    const no = await v.post('/api/auth/otp/verify', { mobile: desk.mobile, code: await codeFor(v, desk.mobile) });
+    assert.equal(no.json.needsSignup, true, 'a staff number opens nothing on the staff side');
+    assert.equal(no.json.helper, false);
+    const c = await collector();
+    const raj = c.state.state.users.find((u) => u.id === c.state.me);
+    const d = new Device();
+    const r = await d.post('/api/auth/otp/verify', { mobile: raj.mobile, code: await codeFor(d, raj.mobile) });
+    assert.equal(r.json.needsSignup, true);
+    assert.equal(r.json.helper, true, 'the page can tell them to use their user ID');
+    assert.equal((await d.get('/api/state')).json.me, null);
+  });
+
+  test('forgot password works with only the mobile, and shows no hint for it', async () => {
+    const a = await newCustomer();
+    const d = new Device();
+    const f = await d.post('/api/auth/forgot/find', { email: a.mobile });
+    assert.equal(f.json.mobile, a.mobile);
+    assert.equal(f.json.pwHint, undefined);
+    const sent = await d.post('/api/auth/forgot/send', { email: a.mobile, mobile: a.mobile });
+    const v = await d.post('/api/auth/forgot/verify', { email: a.mobile, code: sent.json.devCode });
+    const r = await d.post('/api/auth/reset', { email: a.mobile, ticket: v.json.ticket, password: 'Bymobile123' });
+    assert.equal(r.json.loggedIn, true);
+    await new Device().login(a.email, 'Bymobile123');
+    const h = await new Device().post('/api/auth/forgot/find', { email: 'A1001/raj' });
+    assert.equal(h.status, 403);
+    assert.match(h.json.error, /owner/);
+  });
+
+  test('an owner can drop their email only when a code can still let them in', async () => {
+    const a = await newCustomer();
+    const me = () => a.get('/api/state').then((r) => r.json.state.users.find((u) => u.id === a.state.me));
+    const r = await a.pushOne('users', a.state.me, { ...(await me()), email: '', username: '' });
+    assert.equal(r.ok, true);
+    assert.equal(r.data.email, '');
+    assert.notEqual(r.data.username, a.email, 'the address is free again');
+    const b = await newCustomer();
+    assert.equal((await b.pushOne('users', b.state.me, { ...(await b.get('/api/state')).json.state.users.find((u) => u.id === b.state.me), email: a.email, username: a.email })).ok, true, 'someone else can use it');
   });
 
   async function resetFlow(email, mob) {
@@ -494,13 +606,12 @@ describe('guest QR page', () => {
     assert.equal(seen.status, 'tocollect');
   });
 
-  test('the guest code and status message are charged to the family and reach the outbox', async () => {
+  test('the guest code and status message count for the family and reach the outbox', async () => {
     const o = await owner();
-    const before = (await o.get('/api/state')).json.state.accounts[0].wallet.credits;
+    const before = await used(o);
     const g = await guest();
     const r = await g.d.post('/api/public/moi', entry(g));
-    const after = (await o.get('/api/state')).json.state.accounts[0].wallet.credits;
-    assert.equal(before - after, 2);
+    assert.equal((await used(o)) - before, 2);
     const list = await outbox();
     assert.ok(list.some((m) => m.trigger === 'C8' && m.to === g.m));
     assert.ok(list.some((m) => m.trigger === 'C5' && m.to === g.m && m.text.includes(r.json.moi.code)));
@@ -532,14 +643,17 @@ describe('guest QR page', () => {
     assert.equal((await g.d.post('/api/public/moi', { ...entry(g), eventId: id })).status, 400);
   });
 
-  test('with no credits the guest is sent to the counter', async () => {
+  test('past the monthly limit the guest is sent to the counter', async () => {
     const a = await newCustomer();
     const id = uniq('e');
     const ev = await a.pushOne('events', id, { id, acc: a.accountId, name: 'Fn', date: FUTURE, status: 'active', token: uniq('t') });
-    for (let i = 0; i < 20; i++) { const n = uniq('n'); await a.pushOne('notifications', n, { id: n, eid: ev.data.id, channel: 'SMS', to: '9876512345', text: 'x', status: 'Sent', at: Date.now() }); }
-    const r = await new Device().post('/api/public/otp/send', { eventId: id, mobile: mobile() });
-    assert.equal(r.status, 402);
-    assert.match(r.json.error, /counter/);
+    await withLimit(1, async () => {
+      const n = uniq('n');
+      await a.pushOne('notifications', n, { id: n, eid: ev.data.id, channel: 'SMS', to: '9876512345', text: 'x', status: 'Sent', at: Date.now() });
+      const r = await new Device().post('/api/public/otp/send', { eventId: id, mobile: mobile() });
+      assert.equal(r.status, 402);
+      assert.match(r.json.error, /counter/);
+    });
   });
 });
 
@@ -639,6 +753,10 @@ describe('robustness', () => {
     const r = await o.push([{ col: 'moi', id: bad.id, data: bad }, { col: 'moi', id: good.id, data: good }]);
     assert.equal(r.status, 200);
     assert.equal(r.json.results.find((x) => x.id === good.id).ok, true);
+    // an entry with no guest on it used to be saved, and then every screen of that family failed to open
+    assert.equal(r.json.results.find((x) => x.id === bad.id).ok, false);
+    const { state } = (await owner()).state;
+    assert.ok(state.moi.every((m) => m.c && typeof m.c === 'object'));
   });
 
   test('photos are stored as files, not inside the database record', async () => {
@@ -724,8 +842,8 @@ describe('attacks from the security review', () => {
     const h = await helperOn(fam, 'collector');
     const d = new Device();
     const m = mobile();
-    const otp = await d.post('/api/auth/signup/otp', { mobile: m });
-    const v = await d.post('/api/auth/signup/verify', { mobile: m, code: otp.json.devCode });
+    const otp = await d.post('/api/auth/otp/send', { mobile: m });
+    const v = await d.post('/api/auth/otp/verify', { mobile: m, code: otp.json.devCode });
     const r = await d.post('/api/auth/signup', { mobile: m, ticket: v.json.ticket, name: 'Attacker', email: h.email, password: 'Stolen12345', kind: 'Family', state: 'Tamil Nadu', district: 'Madurai', city: 'Madurai', source: 'x', lang: 'en' });
     assert.equal(r.status, 409);
     await new Device().login(h.email, 'Helper1234');
@@ -736,8 +854,8 @@ describe('attacks from the security review', () => {
     const fam = await newCustomer();
     const h = await helperOn(fam, 'collector');
     const d = new Device();
-    const otp = await d.post('/api/auth/signup/otp', { mobile: h.mobile });
-    const v = await d.post('/api/auth/signup/verify', { mobile: h.mobile, code: otp.json.devCode });
+    const otp = await d.post('/api/auth/otp/send', { mobile: h.mobile });
+    const v = await d.post('/api/auth/otp/verify', { mobile: h.mobile, code: otp.json.devCode });
     const r = await d.post('/api/auth/signup', { mobile: h.mobile, ticket: v.json.ticket, name: 'Promoted', email: h.email, password: 'Newowner123', kind: 'Family', state: 'Tamil Nadu', district: 'Madurai', city: 'Madurai', source: 'x', lang: 'en' });
     assert.equal(r.status, 200);
     assert.equal(r.json.me, h.userId);
@@ -749,8 +867,8 @@ describe('attacks from the security review', () => {
     const u = (await fam.get('/api/state')).json.state.users.find((x) => x.id === h.userId);
     await fam.pushOne('users', h.userId, { ...u, status: 'disabled' });
     const d = new Device();
-    const otp = await d.post('/api/auth/signup/otp', { mobile: h.mobile });
-    const v = await d.post('/api/auth/signup/verify', { mobile: h.mobile, code: otp.json.devCode });
+    const otp = await d.post('/api/auth/otp/send', { mobile: h.mobile });
+    const v = await d.post('/api/auth/otp/verify', { mobile: h.mobile, code: otp.json.devCode });
     const r = await d.post('/api/auth/signup', { mobile: h.mobile, ticket: v.json.ticket, name: 'Back', email: h.email, password: 'Newowner123', kind: 'Family', state: 'Tamil Nadu', district: 'Madurai', city: 'Madurai', source: 'x', lang: 'en' });
     assert.equal(r.status, 403);
   });
@@ -783,14 +901,25 @@ describe('attacks from the security review', () => {
     assert.ok((await fetch(`${BASE}/index.html`)).headers.get('content-security-policy'));
   });
 
-  test('free event credits stop after five events a month', async () => {
-    const a = await newCustomer();
-    const before = await credits(a);
-    for (let i = 0; i < 8; i++) {
-      const id = uniq('e');
-      await a.pushOne('events', id, { id, acc: a.accountId, name: 'Fn', date: FUTURE, status: 'active', token: uniq('t'), freeCr: 20 });
+  test('a helper’s user ID logs in however it is typed, and belongs to one family', async () => {
+    const fam = await newCustomer();
+    const id = uniq('u');
+    const user = `${fam.accountId.toLowerCase()}/raj`;
+    const mob = mobile();
+    const add = (d, over = {}, pw = 'Collect1234') => d.post('/api/sync', { upserts: [{ col: 'users', id, data: { id, acc: fam.accountId, name: 'Raj', email: '', mobile: mob, username: user, role: 'collector', ...over } }], deletes: [], pw: { [id]: pw } });
+    assert.equal((await add(fam)).json.results[0].ok, true);
+    for (const typed of [user, user.toUpperCase(), ` ${fam.accountId} / Raj `, user.replace('/', '\\')]) {
+      const r = await new Device().post('/api/auth/login', { email: typed, password: 'Collect1234' });
+      assert.equal(r.status, 200, `typed as ${typed}`);
+      assert.equal(r.json.me, id);
     }
-    assert.equal((await credits(a)) - before, 100);
+    // the same helper and number can work for another family, under that family's own ID
+    const other = await newCustomer();
+    const id2 = uniq('u');
+    const row = (u, i) => ({ col: 'users', id: i, data: { id: i, acc: other.accountId, name: 'Raj', email: '', mobile: mob, username: u, role: 'collector' } });
+    assert.equal((await other.push([row(user, id2)])).json.results[0].ok, false, 'another family’s ID');
+    assert.equal((await other.push([row('a1001/owner..x/y', id2)])).json.results[0].ok, false, 'a badly formed ID');
+    assert.equal((await other.push([row(`${other.accountId.toLowerCase()}/raj`, id2)])).json.results[0].ok, true);
   });
 
   test('a staff login never shows a password hint', async () => {
@@ -869,17 +998,17 @@ describe('attacks from the security review', () => {
     await login('master@moipoint.in', 'master123');
 
     const acct = (await marketing.get('/api/state')).json.state.accounts.find((x) => x.id === 'A1001');
-    const forged = await marketing.pushOne('accounts', 'A1001', { ...acct, wallet: { ...acct.wallet, credits: 999999 } });
+    const forged = await marketing.pushOne('accounts', 'A1001', { ...acct, name: 'Forged' });
     assert.equal(forged.ok, false, 'a read-only role changes no customer');
-    await support.pushOne('accounts', 'A1001', { ...acct, wallet: { ...acct.wallet, credits: 999999 } });
+    await support.pushOne('accounts', 'A1001', { ...acct, wallet: { ...acct.wallet, month: { k: '2099-01', n: 0 }, used: 999999 } });
     const after = (await finance.get('/api/state')).json.state.accounts.find((x) => x.id === 'A1001');
-    assert.notEqual(after.wallet.credits, 999999, 'only a money role changes credits');
+    assert.notEqual(after.wallet.used, 999999, 'only the server counts messages');
 
     const price = (await finance.get('/api/state')).json.state.platform.pricing;
-    await marketing.post('/api/sync', { upserts: [], deletes: [], platform: { pricing: { ...price, perMsg: 0 } } });
+    await marketing.post('/api/sync', { upserts: [], deletes: [], platform: { pricing: { ...price, monthLimit: 1 } } });
     await support.post('/api/sync', { upserts: [], deletes: [], platform: { roleCfg: { marketing: { money: true } } } });
     const check = await login('master@moipoint.in', 'master123');
-    assert.equal(check.state.state.platform.pricing.perMsg, price.perMsg);
+    assert.equal(check.state.state.platform.pricing.monthLimit, price.monthLimit);
     assert.equal(check.state.state.platform.roleCfg, undefined);
 
     assert.equal((await marketing.post('/api/admin/impersonate', { userId: 'u1' })).status, 403);
@@ -945,7 +1074,7 @@ describe('attacks from the security review', () => {
     assert.equal(s.expenses.length, 0);
   });
 
-  test('one guest code cannot keep spending the family’s credits', async () => {
+  test('one guest code cannot keep using the family’s messages', async () => {
     const m = mobile();
     const g = new Device();
     const otp = await g.post('/api/public/otp/send', { eventId: 'e2', mobile: m });
@@ -977,17 +1106,17 @@ describe('attacks from the security review', () => {
   test('guesses sent together still count against the five tries', async () => {
     const m = mobile();
     const d = new Device();
-    const otp = await d.post('/api/auth/signup/otp', { mobile: m });
+    const otp = await d.post('/api/auth/otp/send', { mobile: m });
     const wrong = otp.json.devCode === '000000' ? '111111' : '000000';
-    await Promise.all(Array.from({ length: 12 }, () => new Device().post('/api/auth/signup/verify', { mobile: m, code: wrong })));
-    assert.equal((await d.post('/api/auth/signup/verify', { mobile: m, code: otp.json.devCode })).status, 429);
+    await Promise.all(Array.from({ length: 12 }, () => new Device().post('/api/auth/otp/verify', { mobile: m, code: wrong })));
+    assert.equal((await d.post('/api/auth/otp/verify', { mobile: m, code: otp.json.devCode })).status, 429);
   });
 
   test('a one-use ticket works once, even when sent twice together', async () => {
     const m = mobile();
     const d = new Device();
-    const otp = await d.post('/api/auth/signup/otp', { mobile: m });
-    const v = await d.post('/api/auth/signup/verify', { mobile: m, code: otp.json.devCode });
+    const otp = await d.post('/api/auth/otp/send', { mobile: m });
+    const v = await d.post('/api/auth/otp/verify', { mobile: m, code: otp.json.devCode });
     const body = (email) => ({ mobile: m, ticket: v.json.ticket, name: 'Twice', email, password: 'Testpass123', kind: 'Family', state: 'Tamil Nadu', district: 'Madurai', city: 'Madurai', source: 'x', lang: 'en' });
     const both = await Promise.all([new Device().post('/api/auth/signup', body(`${uniq('a')}@example.com`)), new Device().post('/api/auth/signup', body(`${uniq('b')}@example.com`))]);
     assert.equal(both.filter((r) => r.status === 200).length, 1);

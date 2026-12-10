@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Post, Req, Res, UseGuards } from '@nes
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { cfg, publicBase } from './config';
+import { canSendCodes, cfg, publicBase } from './config';
 import { FirebaseService } from './firebase.service';
 import { MessagesService } from './messages.service';
 import { OtpService } from './otp.service';
@@ -12,7 +12,7 @@ import { AuthedRequest, SessionService } from './session';
 import { isDataImage } from './storage.service';
 import { SyncService } from './sync.service';
 import { addDays, checkPassword, emailOk, fail, hashPassword, mobOk, normMob, pwHintFields, pwOk, PW_RULE, today, uid } from './util';
-import { addCredits, emptyWallet, walletSync } from './wallet';
+import { emptyWallet } from './wallet';
 
 const LIMIT = cfg.devTools ? 500 : 20;
 const OTP_TEXT = (code: string) => `${code} is your Moi Point code. Don't share it. It expires in 10 minutes.`;
@@ -34,7 +34,7 @@ export class AuthController {
   ) {}
 
   private clientCfg() {
-    return { devTools: cfg.devTools, messages: cfg.messageProvider, payments: cfg.paymentProvider, base: publicBase(), google: this.firebase.webConfig() };
+    return { devTools: cfg.devTools, messages: cfg.messageProvider, payments: cfg.paymentProvider, base: publicBase(), google: this.firebase.webConfig(), otp: canSendCodes() };
   }
 
   private async stateFor(scope: Scope, extra: object = {}) {
@@ -46,7 +46,12 @@ export class AuthController {
     return this.stateFor(req.scope, { imp: req.sessionRow?.impersonatorId ?? null });
   }
 
-  private async findLogin(id: string) {
+  /** Accepts an email, a helper's user ID such as A1001/raj, or the mobile number of an account owner. */
+  private async findLogin(typed: string) {
+    const id = typed.includes('@') ? typed : typed.replace(/\\/g, '/').replace(/\s+/g, '');
+    if (/^\+?[\d-]{10,14}$/.test(id) && mobOk(normMob(id))) {
+      return this.prisma.user.findFirst({ where: { mobile: normMob(id), role: 'admin', deleted: false, status: { not: 'deleted' } } });
+    }
     const direct = await this.prisma.user.findFirst({ where: { deleted: false, status: { not: 'deleted' }, OR: [{ email: id }, { username: id }] } });
     return direct ?? this.prisma.user.findFirst({ where: { deleted: false, status: { not: 'deleted' }, data: { path: ['oldUser'], equals: id } } });
   }
@@ -75,7 +80,7 @@ export class AuthController {
   async login(@Body() body: unknown, @Res({ passthrough: true }) res: Response) {
     const b = parse(z.object({ email: z.string().min(1).max(200), password: z.string().min(1).max(200), remember: z.boolean().optional() }), body);
     const u = await this.findLogin(b.email.trim().toLowerCase());
-    if (!u || !(await checkPassword(u.passwordHash, b.password))) fail('Email or password is wrong. Check and try again, or tap Forgot password.', 401);
+    if (!u || !(await checkPassword(u.passwordHash, b.password))) fail('The login or password is wrong. Check and try again, or tap Forgot password.', 401);
     await this.refuseLogin(u);
     await this.sessions.start(res, u!.id, b.remember !== false);
     return this.stateFor(await this.scopes.forUser(u));
@@ -134,32 +139,66 @@ export class AuthController {
     return { ok: true };
   }
 
-  // ---------- sign up: mobile code, then details ----------
+  // ---------- mobile code: opens the account, or starts a new one ----------
 
-  private nonHelper = (u: any) => u && (u.role === 'admin' || u.role === 'platform');
+  /** One number opens one family's account. Helpers' numbers can repeat, so they never block a sign-up. */
+  private ownerByMobile(mobile: string) {
+    return this.prisma.user.findFirst({ where: { mobile, role: 'admin', deleted: false, status: { not: 'deleted' } } });
+  }
 
-  @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: LIMIT, ttl: 60000 } })
-  @Post('auth/signup/otp')
-  @HttpCode(200)
-  async signupOtp(@Body() body: unknown) {
-    const { mobile } = parse(z.object({ mobile: z.string() }), body);
-    const m = normMob(mobile);
-    if (!mobOk(m)) fail('Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9)');
-    const ex = await this.prisma.user.findFirst({ where: { mobile: m, deleted: false, status: { not: 'deleted' }, role: { not: 'platform' } } });
-    if (this.nonHelper(ex)) fail('This number already has an account. Log in with your email and password.', 409, { login: true });
-    const code = await this.otp.issue('signup', m);
+  /** Without an SMS service a code never arrives, so nobody is left waiting for one. */
+  private needSms() {
+    if (!canSendCodes()) fail('We can’t send codes by SMS yet. Log in with Google, or with your user ID or email and password.', 503);
+  }
+
+  /**
+   * A code proves who holds a number, so it only opens an account whose owner confirmed that same number by code.
+   * A number typed during a Google sign-up could be a typing mistake, and its real holder must not get in.
+   */
+  private needConfirmed(u: any) {
+    if (u && (u.data as any).mobConfirmed !== u.mobile) {
+      fail('This number is on an account but was never confirmed. Log in with Google or your password, then confirm it on your profile page.', 409, { login: true });
+    }
+  }
+
+  private async sendCode(purpose: 'login' | 'mobile', m: string, scope = '') {
+    const code = await this.otp.issue(purpose, m, scope);
     await this.messages.sendPlatform({ trigger: 'M1', channel: 'SMS', to: m, text: OTP_TEXT(code), vars: { otp: code } });
     return { ok: true, ...(cfg.devTools ? { devCode: code } : {}) };
   }
 
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: LIMIT, ttl: 60000 } })
-  @Post('auth/signup/verify')
+  @Post('auth/otp/send')
   @HttpCode(200)
-  async signupVerify(@Body() body: unknown) {
-    const b = parse(z.object({ mobile: z.string(), code: z.string() }), body);
-    return { ticket: await this.otp.check('signup', normMob(b.mobile), '', b.code) };
+  async otpSend(@Body() body: unknown) {
+    const { mobile } = parse(z.object({ mobile: z.string() }), body);
+    const m = normMob(mobile);
+    if (!mobOk(m)) fail('Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9)');
+    this.needSms();
+    this.needConfirmed(await this.ownerByMobile(m));
+    return this.sendCode('login', m);
+  }
+
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: LIMIT, ttl: 60000 } })
+  @Post('auth/otp/verify')
+  @HttpCode(200)
+  async otpVerify(@Body() body: unknown, @Res({ passthrough: true }) res: Response) {
+    const b = parse(z.object({ mobile: z.string(), code: z.string(), remember: z.boolean().optional() }), body);
+    const m = normMob(b.mobile);
+    const ticket = await this.otp.check('login', m, '', b.code);
+    const u = await this.ownerByMobile(m);
+    if (!u) {
+      // a helper's number is not their login, so the page tells them to use their user ID instead
+      const helper = await this.prisma.user.count({ where: { mobile: m, role: { in: ['manager', 'collector'] }, deleted: false, status: 'active' } });
+      return { needsSignup: true, ticket, helper: helper > 0 };
+    }
+    this.needConfirmed(u);
+    await this.otp.consume('login', m, '', ticket);
+    await this.refuseLogin(u);
+    await this.sessions.start(res, u.id, b.remember !== false);
+    return this.stateFor(await this.scopes.forUser(u));
   }
 
   @UseGuards(ThrottlerGuard)
@@ -169,29 +208,33 @@ export class AuthController {
   async signup(@Body() body: unknown, @Res({ passthrough: true }) res: Response) {
     const b = parse(
       z.object({
-        mobile: z.string(), ticket: z.string(), name: z.string().min(1).max(120), email: z.string().max(200), password: z.string().max(200),
+        mobile: z.string(), ticket: z.string(), name: z.string().trim().min(1).max(120), email: z.string().max(200).optional(), password: z.string().max(200).optional(),
         kind: z.string().max(40).optional(), biz: z.string().max(120).optional(), state: z.string().max(60).optional(), district: z.string().max(60).optional(),
         city: z.string().max(60).optional(), source: z.string().max(60).optional(), photo: z.string().nullable().optional(), lang: z.string().max(8).optional(),
       }),
       body,
     );
     const mobile = normMob(b.mobile);
-    const email = b.email.trim().toLowerCase();
-    if (!emailOk(email)) fail('Enter a valid email, e.g. name@gmail.com');
-    if (!pwOk(b.password)) fail(PW_RULE);
-    await this.otp.consume('signup', mobile, '', b.ticket);
+    const email = (b.email || '').trim().toLowerCase();
+    if (email && !emailOk(email)) fail('Enter a valid email, e.g. name@gmail.com');
+    if (b.password && !pwOk(b.password)) fail(PW_RULE);
+    await this.otp.consume('login', mobile, '', b.ticket);
 
-    const byEmail = await this.prisma.user.findFirst({ where: { email, deleted: false, status: { not: 'deleted' } } });
-    const byMobile = await this.prisma.user.findFirst({ where: { mobile, deleted: false, status: { not: 'deleted' }, role: { not: 'platform' } } });
-    if (this.nonHelper(byMobile)) fail('This number already has an account. Log in with your email and password.', 409);
+    const byEmail = email ? await this.prisma.user.findFirst({ where: { email, deleted: false, status: { not: 'deleted' } } }) : null;
+    if (await this.ownerByMobile(mobile)) fail('This number already has an account. Log in with it.', 409);
     // A helper can become an owner and keep the same login, but only on the mobile just confirmed.
     // Knowing a helper's email proves nothing, and this step replaces their password.
-    const upgrade = byMobile && !this.nonHelper(byMobile) && (!byEmail || byEmail.id === byMobile.id) ? byMobile : null;
+    // With no email typed, the helper login stays as it is and this is simply a new account.
+    // A user ID such as a1001/raj belongs to the family that made it, so that login stays as it is.
+    const helpers = (await this.prisma.user.findMany({ where: { mobile, role: { in: ['manager', 'collector'] }, deleted: false, status: { not: 'deleted' } } })).filter((h) => !h.username.includes('/'));
+    const upgrade = byEmail ? helpers.find((h) => h.id === byEmail.id) ?? null : email && helpers.length === 1 ? helpers[0] : null;
     if (byEmail && byEmail.id !== upgrade?.id) fail('This email already has an account. Log in or use another email.', 409);
     if (upgrade && upgrade.status !== 'active') fail('This login is disabled. Ask the admin to enable it.', 403);
 
-    const passwordHash = await hashPassword(b.password);
-    const userId = await this.openAccount({ email, mobile, passwordHash, hint: pwHintFields(b.password), upgrade, b, by: 'Sign-up' });
+    // a helper who becomes an owner keeps the email and password they had, unless they typed new ones
+    const passwordHash = b.password ? await hashPassword(b.password) : upgrade?.passwordHash ?? null;
+    const hint = b.password ? pwHintFields(b.password) : {};
+    const userId = await this.openAccount({ email: email || upgrade?.email || null, mobile, confirmed: true, passwordHash, hint, upgrade, b, by: 'Sign-up' });
     await this.sessions.start(res, userId, true);
     const u = await this.prisma.user.findUnique({ where: { id: userId } });
     return this.stateFor(await this.scopes.forUser(u));
@@ -222,51 +265,45 @@ export class AuthController {
     if (await this.prisma.user.findFirst({ where: { email: g.email, deleted: false, status: { not: 'deleted' } } })) {
       fail('This Google account already has a Moi Point login. Continue with Google on the log-in page.', 409);
     }
-    if (await this.prisma.user.findFirst({ where: { mobile, deleted: false, status: { not: 'deleted' }, role: { not: 'platform' } } })) {
-      fail('This mobile number is already used by another login. Use a different number.', 409);
+    if (await this.ownerByMobile(mobile)) {
+      fail('This mobile number already has an account. Log in to that account, or use a different number.', 409);
     }
-    const userId = await this.openAccount({ email: g.email, mobile, passwordHash: null, hint: {}, upgrade: null, b, by: 'Google sign-up' });
+    const userId = await this.openAccount({ email: g.email, mobile, confirmed: false, passwordHash: null, hint: {}, upgrade: null, b, by: 'Google sign-up' });
     await this.sessions.start(res, userId, true);
     const u = await this.prisma.user.findUnique({ where: { id: userId } });
     return this.stateFor(await this.scopes.forUser(u));
   }
 
   /** Creates a family's account and its Owner login. Both sign-up routes use this, so they always match. */
-  private openAccount(o: { email: string; mobile: string; passwordHash: string | null; hint: object; upgrade: any; b: any; by: string }) {
+  private openAccount(o: { email: string | null; mobile: string; confirmed: boolean; passwordHash: string | null; hint: object; upgrade: any; b: any; by: string }) {
     const { email, mobile, passwordHash, hint, upgrade, b } = o;
     // the photo goes straight into pages others open, so only a real image is kept
     const photo = typeof b.photo === 'string' && isDataImage(b.photo) ? b.photo : null;
     return this.prisma.$transaction(async (tx) => {
       const rev = await this.messages.bump(tx);
-      const pricing: any = (await tx.platformDoc.findUnique({ where: { key: 'pricing' } }))?.data ?? {};
       const freeDays = Number((await tx.platformDoc.findUnique({ where: { key: 'freeDays' } }))?.data ?? 365);
       const defaultPlan = String((await tx.platformDoc.findUnique({ where: { key: 'defaultPlan' } }))?.data ?? 'free');
-      const validDays = +pricing.validDays || 365;
       const nums = (await tx.account.findMany({ select: { id: true } })).map((a) => +a.id.replace(/\D/g, '') || 0);
       const accId = `A${Math.max(1000, ...nums) + 1}`;
       const id = upgrade?.id ?? uid('u');
+      const username = email || upgrade?.username || id.toLowerCase();
       const t = today();
       const userData = {
-        ...((upgrade?.data as object) ?? {}), id, acc: accId, name: b.name, email, mobile, username: email, role: 'admin', status: 'active',
+        ...((upgrade?.data as object) ?? {}), id, acc: accId, name: b.name, email: email || '', mobile, mobConfirmed: o.confirmed ? mobile : '', username, role: 'admin', status: 'active',
         photo: photo ?? (upgrade?.data as any)?.photo ?? null, ...hint,
-        ...(upgrade ? { helperFrom: upgrade.accountId, oldUser: upgrade.username !== email ? upgrade.username : (upgrade.data as any)?.oldUser } : {}),
+        ...(upgrade ? { helperFrom: upgrade.accountId, oldUser: upgrade.username !== username ? upgrade.username : (upgrade.data as any)?.oldUser } : {}),
       };
-      const row = { accountId: accId, email, username: email, mobile, role: 'admin', status: 'active', passwordHash, data: userData, rev };
+      const row = { accountId: accId, email, username, mobile, role: 'admin', status: 'active', passwordHash, data: userData, rev };
       if (upgrade) await tx.user.update({ where: { id }, data: row });
       else await tx.user.create({ data: { id, ...row } });
 
-      const wallet = emptyWallet();
-      walletSync(wallet, validDays);
-      const trial = +pricing.trial || 0;
-      if (trial) addCredits(wallet, trial, 0, 'Welcome credits', 'WELCOME', validDays);
       const sub = { plan: defaultPlan, start: t, end: addDays(t, freeDays), period: 'free', amount: 0 };
       const name = b.biz || `${b.name}${b.kind === 'Family' ? ' Family' : ''}`;
       const data = {
         id: accId, name, kind: b.kind || 'Family', owner: id, city: b.city || '', district: b.district || '', state: b.state || 'Tamil Nadu',
         signup: t, source: b.source || '', plan: defaultPlan, status: 'active', lang: b.lang === 'ta' ? 'ta' : 'en', grants: {}, onboard: {}, sub,
       };
-      await tx.account.create({ data: { id: accId, name, status: 'active', plan: defaultPlan, ownerId: id, wallet, data, rev } });
-      if (trial) await tx.creditTxn.create({ data: { accountId: accId, qty: trial, kind: 'Welcome credits', ref: 'WELCOME' } });
+      await tx.account.create({ data: { id: accId, name, status: 'active', plan: defaultPlan, ownerId: id, wallet: emptyWallet(), data, rev } });
       const subsDoc = await tx.platformDoc.findUnique({ where: { key: 'subs' } });
       const subs: any[] = Array.isArray(subsDoc?.data) ? (subsDoc!.data as any[]) : [];
       subs.push({ id: uid('s'), acc: accId, from: defaultPlan, to: defaultPlan, amount: 0, at: Date.now(), by: o.by, start: t, end: sub.end, period: 'free', kind: 'Started' });
@@ -275,7 +312,62 @@ export class AuthController {
     });
   }
 
-  // ---------- forgot password: email, registered mobile, code, new password ----------
+  // ---------- confirming the number on an account that was opened with Google ----------
+
+  /** Only the owner, on their own login. Once confirmed, support changes the number, so a borrowed phone can't move the login. */
+  private mobileOwner(req: AuthedRequest) {
+    const u = req.scope.user;
+    if (!u) return fail('Please log in again.', 401);
+    if (u.role !== 'admin' || req.sessionRow?.impersonatorId) fail('Only the account owner can confirm this number.', 403);
+    if (u.mobile && (u.data as any).mobConfirmed === u.mobile) fail('Your number is already confirmed. To change it, contact Moi Point support.', 409);
+    return u;
+  }
+
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: LIMIT, ttl: 60000 } })
+  @Post('auth/mobile/send')
+  @HttpCode(200)
+  async mobileSend(@Req() req: AuthedRequest, @Body() body: unknown) {
+    const u = this.mobileOwner(req);
+    const m = normMob(parse(z.object({ mobile: z.string() }), body).mobile);
+    if (!mobOk(m)) fail('Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9)');
+    this.needSms();
+    const other = await this.ownerByMobile(m);
+    if (other && other.id !== u.id) fail('This mobile number is already used by another login. Use a different number.', 409);
+    return this.sendCode('mobile', m, u.id);
+  }
+
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: LIMIT, ttl: 60000 } })
+  @Post('auth/mobile/verify')
+  @HttpCode(200)
+  async mobileVerify(@Req() req: AuthedRequest, @Body() body: unknown) {
+    const u = this.mobileOwner(req);
+    const b = parse(z.object({ mobile: z.string(), code: z.string() }), body);
+    const m = normMob(b.mobile);
+    await this.otp.consume('mobile', m, u.id, await this.otp.check('mobile', m, u.id, b.code));
+    const row = await this.prisma.$transaction(async (tx) => {
+      const rev = await this.messages.bump(tx);
+      const taken = await tx.user.findFirst({ where: { id: { not: u.id }, mobile: m, deleted: false, role: { not: 'platform' }, status: { not: 'deleted' }, OR: [{ accountId: u.accountId }, { role: 'admin' }] } });
+      if (taken) fail('This mobile number is already used by another login. Use a different number.', 409);
+      const now = await tx.user.findUniqueOrThrow({ where: { id: u.id } });
+      return tx.user.update({ where: { id: u.id }, data: { mobile: m, data: { ...(now.data as object), mobile: m, mobConfirmed: m }, rev } });
+    });
+    return { ok: true, user: this.sync.toClient('users', row, req.scope) };
+  }
+
+  // ---------- forgot password: who it is, registered mobile, code, new password ----------
+
+  /** An email, or the confirmed mobile of an owner. A helper's user ID has no reset: their event owner sets a new password. */
+  private async resetUser(typed: string) {
+    const id = typed.trim().toLowerCase();
+    if (id.includes('/') || id.includes('\\')) fail('Your event owner sets your password. Ask them to open Event Users and give you a new one.', 403);
+    const u = await this.findLogin(id);
+    if (!u || u.username.includes('/')) return fail(mobOk(normMob(id)) ? 'No account uses this mobile number.' : 'No account uses this email. Check the spelling.', 404);
+    const byMobile = !id.includes('@') && u.mobile === normMob(id);
+    if (byMobile) this.needConfirmed(u);
+    return { u, byMobile, id };
+  }
 
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: LIMIT, ttl: 60000 } })
@@ -283,12 +375,11 @@ export class AuthController {
   @HttpCode(200)
   async forgotFind(@Body() body: unknown) {
     const { email } = parse(z.object({ email: z.string().max(200) }), body);
-    const u = await this.prisma.user.findFirst({ where: { email: email.trim().toLowerCase(), deleted: false, status: { not: 'deleted' } } });
-    if (!u) fail('No account uses this email. Check the spelling.', 404);
+    const { u, byMobile, id } = await this.resetUser(email);
     const authCfg: any = (await this.prisma.platformDoc.findUnique({ where: { key: 'authCfg' } }))?.data ?? {};
-    const d: any = u!.data;
-    // staff logins reach every customer, so they never show a hint
-    return { email: u!.email, ...(authCfg.hint !== false && u!.role !== 'platform' ? { pwHint: d.pwHint, pwLen: d.pwLen } : {}) };
+    const d: any = u.data;
+    // staff logins reach every customer, so they never show a hint. Many people know someone's mobile, so a number shows none either
+    return { email: id, ...(byMobile ? { mobile: u.mobile } : {}), ...(authCfg.hint !== false && !byMobile && u.role !== 'platform' ? { pwHint: d.pwHint, pwLen: d.pwLen } : {}) };
   }
 
   @UseGuards(ThrottlerGuard)
@@ -297,12 +388,12 @@ export class AuthController {
   @HttpCode(200)
   async forgotSend(@Body() body: unknown) {
     const b = parse(z.object({ email: z.string(), mobile: z.string() }), body);
-    const email = b.email.trim().toLowerCase();
     const m = normMob(b.mobile);
     if (!mobOk(m)) fail('Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9)');
-    const u = await this.prisma.user.findFirst({ where: { email, deleted: false } });
-    if (!u || u.mobile !== m) fail('This mobile number is not registered with this account.');
-    const code = await this.otp.issue('reset', email);
+    this.needSms();
+    const { u } = await this.resetUser(b.email);
+    if (u.mobile !== m) fail('This mobile number is not registered with this account.');
+    const code = await this.otp.issue('reset', u.id);
     await this.messages.sendPlatform({ trigger: 'M2', channel: 'SMS', to: m, text: OTP_TEXT(code), vars: { otp: code } });
     return { ok: true, ...(cfg.devTools ? { devCode: code } : {}) };
   }
@@ -313,7 +404,8 @@ export class AuthController {
   @HttpCode(200)
   async forgotVerify(@Body() body: unknown) {
     const b = parse(z.object({ email: z.string(), code: z.string() }), body);
-    return { ticket: await this.otp.check('reset', b.email.trim().toLowerCase(), '', b.code) };
+    const { u } = await this.resetUser(b.email);
+    return { ticket: await this.otp.check('reset', u.id, '', b.code) };
   }
 
   @UseGuards(ThrottlerGuard)
@@ -323,17 +415,15 @@ export class AuthController {
   async reset(@Body() body: unknown, @Res({ passthrough: true }) res: Response) {
     const b = parse(z.object({ email: z.string(), ticket: z.string(), password: z.string().max(200) }), body);
     if (!pwOk(b.password)) fail(PW_RULE);
-    const email = b.email.trim().toLowerCase();
-    await this.otp.consume('reset', email, '', b.ticket);
-    const u = await this.prisma.user.findFirst({ where: { email, deleted: false } });
-    if (!u) return fail('This page has expired', 404);
+    const { u, id } = await this.resetUser(b.email);
+    await this.otp.consume('reset', u.id, '', b.ticket);
     await this.setPassword(u, b.password);
     await this.sessions.endAllFor(u.id);
     // a suspended or disabled person gets the new password but stays logged out
     try {
       await this.refuseLogin(u);
     } catch (e: any) {
-      return { loggedIn: false, email, error: e.response?.error };
+      return { loggedIn: false, email: id, error: e.response?.error };
     }
     await this.sessions.start(res, u.id, true);
     return { loggedIn: true, ...(await this.stateFor(await this.scopes.forUser(u))) };

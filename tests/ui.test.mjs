@@ -13,9 +13,10 @@ const LAPTOP = { viewport: { width: 1280, height: 800 } };
 const OWNER = ['ramesh.kumar@gmail.com', 'admin123'];
 
 /** One device with its own storage, and a list of anything that went wrong on it. */
-async function device(opts = PHONE) {
+async function device(opts = PHONE, tab = 'pw') {
   const ctx = await browser.newContext({ serviceWorkers: 'block', ...opts });
-  await ctx.addInitScript(() => { try { localStorage.setItem('mp-noob', '1'); localStorage.setItem('moipoint-state', 'Tamil Nadu'); } catch { /* blocked */ } });
+  // most tests log in with a password, so that side of the login page is open first. 'otp' is what a new phone shows
+  await ctx.addInitScript((t) => { try { localStorage.setItem('mp-noob', '1'); localStorage.setItem('mp-lg52', '1'); localStorage.setItem('moipoint-state', 'Tamil Nadu'); localStorage.setItem('mp-logtab', t); } catch { /* blocked */ } }, tab);
   const p = await ctx.newPage();
   p.setDefaultTimeout(12000);
   const errors = [];
@@ -52,22 +53,24 @@ async function receiveMoi(d, eventId, name, amount, mob = '') {
   await d.p.waitForSelector('[data-act=flowNew]');
 }
 
-async function signup(d, name) {
+/** The code shown on screen while testing tools are on. Six digits submit by themselves. */
+async function typeCode(d, form, box) {
+  const code = (await d.p.locator(`form[data-form=${form}] .note.info b`).textContent()).match(/\d{6}/)[0];
+  await d.p.fill(box, code);
+}
+
+/** Signs up with a mobile and a code, the way a new family does. The password is added afterwards, for a second device. */
+async function signup(d, name, email = `${uniq('ui')}@example.com`) {
   const mob = mobile();
-  const email = `${uniq('ui')}@example.com`;
   await d.p.goto(`${BASE}/#signup`, { waitUntil: 'domcontentloaded' });
   await d.p.waitForSelector('#o_mobile');
   await d.p.fill('#o_mobile', mob);
   await d.p.click('form[data-form=otpSend] button.btn-primary');
   await d.p.waitForSelector('#otp_code');
-  const code = (await d.p.locator('form[data-form=otpVerify] .note.info b').textContent()).match(/\d{6}/)[0];
-  await d.p.fill('#otp_code', code);
-  await d.p.click('form[data-form=otpVerify] button.btn-primary');
+  await typeCode(d, 'otpVerify', '#otp_code');
   await d.p.waitForSelector('#su_name');
   await d.p.fill('#su_name', name);
-  await d.p.fill('#su_email', email);
-  await d.p.fill('#su_pw', 'Testpass123');
-  await d.p.fill('#su_pw2', 'Testpass123');
+  if (email) await d.p.fill('#su_email', email);
   for (const [id, v] of [['su_dist', 'Madurai'], ['su_city', 'Madurai']]) {
     const tag = await d.p.$eval(`#${id}`, (e) => e.tagName);
     if (tag === 'SELECT') await d.p.selectOption(`#${id}`, v); else await d.p.fill(`#${id}`, v);
@@ -76,6 +79,7 @@ async function signup(d, name) {
   await d.p.click('form[data-form=signup] button.btn-primary');
   await d.p.waitForFunction(() => location.hash === '#dashboard');
   await settle(d, 500);
+  if (email) await d.S(`mpApi('/api/auth/password',{password:'Testpass123'}).then(r=>{mpPut('users',me.id,r.user);mpStream()})`);
   return { email, mob };
 }
 
@@ -115,9 +119,7 @@ describe('a family using the app', () => {
     const d = await device();
     await signup(d, 'Kumaran');
     assert.equal(await d.S('me.role'), 'admin');
-    assert.equal(await d.S('S.wallet.credits'), 20);
     const id = await createEvent(d, 'Kumaran Wedding');
-    await synced(d, 'S.wallet.credits===40');
     await receiveMoi(d, id, 'First Guest', 501, '9876512301');
     const code = await d.S(`S.moi.find(m=>m.c.name==='First Guest').code`);
     const no = await d.S(`S.events.find(e=>e.id==='${id}').no`);
@@ -177,22 +179,93 @@ describe('a family using the app', () => {
     await d.close();
   });
 
-  test('buying credits adds them on every device', async () => {
-    const a = await device();
-    const b = await device(LAPTOP);
-    const { email } = await signup(a, 'Buyer');
-    await login(b, [email, 'Testpass123']);
-    await go(a, 'credits');
-    await settle(a);
-    await a.S('buyPay(100)');
-    await settle(a, 300);
-    const box = a.p.locator('#buy_ok');
-    if (await box.count()) await box.check();
-    await a.p.locator('[data-act=buySim]').click();
-    await synced(a, 'S.wallet.credits===120');
-    await synced(b, 'S.wallet.credits===120');
-    await a.close();
-    await b.close();
+  test('the old credits page opens Plan & usage, with nothing to buy', async () => {
+    const d = await device();
+    await login(d, OWNER);
+    await go(d, 'credits');
+    await synced(d, `location.hash==='#plan'`);
+    const text = await d.p.evaluate(() => document.body.innerText);
+    assert.match(text, /Messages this month|messages it sends for you/);
+    assert.ok(!/buy|credit/i.test(text), 'no credits and no buying');
+    assert.deepEqual(d.errors, []);
+    await d.close();
+  });
+});
+
+describe('logging in with a mobile number and a code', () => {
+  test('a new family signs up with only a mobile, then logs in the same way', async () => {
+    const d = await device(PHONE, 'otp');
+    const { mob } = await signup(d, 'Only Mobile', '');
+    assert.equal(await d.S('me.email'), '');
+    await go(d, 'profile');
+    await d.p.waitForSelector('form[data-form=pfSave]');
+    await d.p.fill('#pf_name', 'Only Mobile Kumar');
+    await d.p.click('form[data-form=pfSave] button.btn-primary');
+    await synced(d, `me.name==='Only Mobile Kumar'`);
+    await d.S('ACT.logout()');
+    await synced(d, '!me&&MPS.ready');
+    await settle(d, 500);
+    await d.p.goto(`${BASE}/#login`, { waitUntil: 'domcontentloaded' });
+    await d.p.waitForSelector('#o_mobile');
+    assert.equal(await d.p.locator('#l_pw').count(), 0, 'no password box on this side');
+    await d.p.fill('#o_mobile', mob);
+    await d.p.click('form[data-form=otpSend] button.btn-primary');
+    await d.p.waitForSelector('#otp_code');
+    await d.p.fill('#otp_code', '000000');
+    await d.p.waitForSelector('.ferr');
+    await typeCode(d, 'otpVerify', '#otp_code');
+    await d.p.waitForFunction(() => location.hash === '#dashboard');
+    assert.equal(await d.S('me.name'), 'Only Mobile Kumar');
+    assert.deepEqual(d.errors, []);
+    await d.close();
+  });
+
+  test('a number nobody confirmed is refused, then works once its owner confirms it', async () => {
+    const d = await device(PHONE, 'otp');
+    const { mob } = await signup(d, 'Confirm Me');
+    const next = mobile();
+    await d.S(`(me.mobile='${next}',save())`);
+    await synced(d, `MPS.base.size&&!mobSure(me)`);
+    await settle(d, 800);
+    const v = await device(PHONE, 'otp');
+    await v.p.goto(`${BASE}/#login`, { waitUntil: 'domcontentloaded' });
+    await v.p.waitForSelector('#o_mobile');
+    await v.p.fill('#o_mobile', next);
+    await v.p.click('form[data-form=otpSend] button.btn-primary');
+    await v.p.waitForSelector('.ferr');
+    assert.match(await v.p.locator('.ferr').first().textContent(), /never confirmed/);
+    await go(d, 'profile');
+    await d.p.waitForSelector('[data-act=mobAsk]');
+    await d.p.click('[data-act=mobAsk]');
+    await d.p.waitForSelector('#mq_mob');
+    assert.equal(await d.p.inputValue('#mq_mob'), next);
+    await d.p.click('form[data-form=mobSend] button.btn-primary');
+    await d.p.waitForSelector('#mq_code');
+    await typeCode(d, 'mobCode', '#mq_code');
+    await synced(d, 'mobSure(me)');
+    await v.p.click('form[data-form=otpSend] button.btn-primary');
+    await v.p.waitForSelector('#otp_code');
+    await typeCode(v, 'otpVerify', '#otp_code');
+    await v.p.waitForFunction(() => location.hash === '#dashboard');
+    assert.equal(await v.S('me.id'), await d.S('me.id'));
+    assert.notEqual(mob, next);
+    assert.deepEqual([...d.errors, ...v.errors], []);
+    await d.close();
+    await v.close();
+  });
+
+  test('a helper who tries their mobile is told to use their user ID', async () => {
+    const d = await device(PHONE, 'otp');
+    await d.p.goto(`${BASE}/#login`, { waitUntil: 'domcontentloaded' });
+    await d.p.waitForSelector('#o_mobile');
+    await d.p.fill('#o_mobile', '9876500022');
+    await d.p.click('form[data-form=otpSend] button.btn-primary');
+    await d.p.waitForSelector('#otp_code');
+    await typeCode(d, 'otpVerify', '#otp_code');
+    await d.p.waitForSelector('.su-helper');
+    await d.p.click('[data-act=helperLogin]');
+    await d.p.waitForSelector('#l_user');
+    await d.close();
   });
 });
 
@@ -291,7 +364,7 @@ describe('working with no internet', () => {
     const laptop = await device(LAPTOP);
     await login(phone, ['divya.sankar@gmail.com', 'divya123']);
     await login(laptop, OWNER);
-    const credits0 = await laptop.S('S.wallet.credits');
+    const used0 = await laptop.S('msgUsed(S.wallet)');
     await phone.ctx.setOffline(true);
     await phone.p.evaluate(() => window.dispatchEvent(new Event('offline')));
     const name = uniq('Offline Guest ');
@@ -309,7 +382,7 @@ describe('working with no internet', () => {
     assert.match(code, /^EV003\/\d+$/);
     const out = (await new Device().get('/api/dev/messages')).json.messages.filter((m) => m.text.includes(code));
     assert.ok(out.length >= 1, 'queued receipt must go out after reconnecting');
-    assert.ok((await laptop.S('S.wallet.credits')) < credits0, 'credit is charged once it sends');
+    assert.ok((await laptop.S('msgUsed(S.wallet)')) > used0, 'the message counts once it sends');
     await phone.close();
     await laptop.close();
   });
@@ -368,6 +441,36 @@ describe('helpers', () => {
     await c.close();
   });
 
+  test('the app makes a user ID and password for a helper, who logs in with them', async () => {
+    const o = await device(LAPTOP);
+    await signup(o, 'Id Owner');
+    const id = await createEvent(o, 'Id Function');
+    await go(o, `ev-${id}-users`);
+    await settle(o);
+    await o.S(`userModal(S.events.find(e=>e.id==='${id}'),'collector')`);
+    await o.p.waitForSelector('#u_user');
+    await o.p.locator('#u_name').pressSequentially('Selvam R');
+    await o.p.fill('#u_mobile', mobile());
+    const acc = await o.S('me.acc');
+    await synced(o, `document.getElementById('u_user').value==='${acc}/selvam'`);
+    const box = o.p.locator(`input[name=u_ev][value="${id}"]`);
+    if (!(await box.isChecked())) await box.check({ force: true });
+    await o.p.locator('form[data-form=user] .md-f button.btn-primary').click();
+    await o.p.waitForSelector('.login-card');
+    const [user, pw] = await o.p.locator('.login-card dd').allTextContents();
+    assert.equal(user, `${acc}/selvam`);
+    assert.ok(pw.length >= 8);
+    await settle(o, 1500);
+
+    const c = await device();
+    await login(c, [user, pw]);
+    assert.equal(await c.S('me.role'), 'collector');
+    assert.deepEqual(await c.S('S.events.map(e=>e.id)'), [id]);
+    assert.deepEqual([...o.errors, ...c.errors], []);
+    await o.close();
+    await c.close();
+  });
+
   test('a refused change is undone on the device and explained', async () => {
     const c = await device();
     await login(c, ['raj.moi@gmail.com', 'raj123']);
@@ -380,15 +483,14 @@ describe('helpers', () => {
 });
 
 describe('messages', () => {
-  test('a receipt reaches the outbox and credits drop on both devices', async () => {
+  test('a receipt reaches the outbox and counts on both devices', async () => {
     const a = await device();
     const b = await device(LAPTOP);
     const { email } = await signup(a, 'Receipts');
     await login(b, [email, 'Testpass123']);
     const id = await createEvent(a, 'Receipts Function');
-    await synced(a, 'S.wallet.credits===40');
     await receiveMoi(a, id, 'Paid Guest', 1001, '9876512303');
-    await synced(b, 'S.wallet.credits===38'); // WhatsApp and SMS are both on by default
+    await synced(b, 'msgUsed(S.wallet)===2'); // WhatsApp and SMS are both on by default
     const code = await a.S(`S.moi.find(m=>m.c.name==='Paid Guest').code`);
     const msgs = (await new Device().get('/api/dev/messages')).json.messages.filter((m) => m.text.includes(code));
     assert.equal(msgs.length, 2);
@@ -434,6 +536,33 @@ describe('Moi Point staff', () => {
     await d.close();
   });
 
+  test('the monthly limit set by Master Admin reaches families, and the page explains it', async () => {
+    const s = await device(LAPTOP);
+    await login(s, ['master@moipoint.in', 'master123']);
+    const f = await device();
+    await signup(f, 'Limit Family');
+    const id = await createEvent(f, 'Limit Function');
+    const setLimit = async (n) => {
+      await go(s, 'admin-credits');
+      await s.p.waitForSelector('#ml_n');
+      await s.p.fill('#ml_n', String(n));
+      await s.p.locator('form[data-mform=msgLimit] button.btn-primary').click();
+      await settle(s, 1200);
+    };
+    await setLimit(1);
+    try {
+      await synced(f, 'MSGMAX()===1', 20000);
+      await receiveMoi(f, id, 'Over Limit', 501, '9876512309');
+      await synced(f, `S.notifications.some(n=>n.status==='Not sent · monthly limit reached')`);
+      assert.equal(await f.S(`S.moi.some(m=>m.c.name==='Over Limit')`), true, 'the Moi is still saved');
+      await go(f, 'dashboard');
+      await f.p.waitForFunction(() => /No messages left this month/.test(document.body.innerText));
+    } finally { await setLimit(2000); }
+    assert.deepEqual([...s.errors, ...f.errors], []);
+    await s.close();
+    await f.close();
+  });
+
   test('support view shows the customer’s account and returns to staff', async () => {
     const d = await device(LAPTOP);
     await login(d, ['master@moipoint.in', 'master123']);
@@ -460,7 +589,7 @@ describe('Moi Point staff', () => {
 });
 
 describe('every screen still opens', () => {
-  const OWNER_ROUTES = ['dashboard', 'functions', 'guests', 'messages', 'reminders', 'credits', 'plan', 'profile', 'help', 'staff', 'audit', 'ev-e2-overview', 'ev-e2-receive', 'ev-e2-list', 'ev-e2-guests', 'ev-e2-expenses', 'ev-e2-payouts', 'ev-e2-payments', 'ev-e2-users', 'ev-e2-qr', 'ev-e2-reports', 'ev-e2-settings'];
+  const OWNER_ROUTES = ['dashboard', 'functions', 'guests', 'messages', 'reminders', 'plan', 'profile', 'help', 'staff', 'audit', 'ev-e2-overview', 'ev-e2-receive', 'ev-e2-list', 'ev-e2-guests', 'ev-e2-expenses', 'ev-e2-payouts', 'ev-e2-payments', 'ev-e2-users', 'ev-e2-qr', 'ev-e2-reports', 'ev-e2-settings'];
 
   for (const [who, opts] of [['on a phone', PHONE], ['on a laptop', LAPTOP]]) {
     test(`owner pages ${who}: no errors, no sideways scrolling`, async () => {
@@ -517,16 +646,6 @@ describe('all 17 automation triggers, through the real screens', () => {
   before(async () => {
     o = await device(LAPTOP);
     await login(o, OWNER);
-    // enough credits for everything below, whatever the earlier tests used
-    const start = await o.S('S.wallet.credits');
-    await go(o, 'credits');
-    await settle(o);
-    await o.S('buyPay(300)');
-    await settle(o, 300);
-    const box = o.p.locator('#buy_ok');
-    if (await box.count()) await box.check();
-    await o.p.locator('[data-act=buySim]').click();
-    await synced(o, `S.wallet.credits>=${start + 300}`);
   });
   after(async () => { await o.close(); });
 

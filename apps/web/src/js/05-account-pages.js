@@ -33,18 +33,20 @@ function qrWarnTop(ev,m){if(!['tocollect','pending'].includes(m.status))return '
 
 
 /* ---------- V44: my profile ---------- */
+/* true when a code confirmed the number this login has now */
+const mobSure=u=>!!u&&!!u.mobile&&u.mobConfirmed===u.mobile;
 function vProfile(){const u=me,A=myAcc(),own=u.role==='admin',hasPw=!!u.pwHint,ph=imgBuf.pf_photo!==undefined?imgBuf.pf_photo:u.photo;
   return `<div class="page-head"><div><h1>My profile</h1><p class="sub">Your name, photo, login and ${own?'account details':'password'}.</p></div></div>
   <div class="pf-grid">
    <section class="card pad pf-id"><div class="pf-av"><label class="avatar huge" id="prev-pf_photo" for="pf_photo">${ph?`<img src="${ph}" alt="Profile photo">`:esc(ini(u.name))}</label><label class="pf-cam" for="pf_photo" aria-label="Change photo">${ic('upload',16)}</label><input type="file" id="pf_photo" accept="image/*" data-img="pf_photo" hidden></div>
     <h2>${esc(u.name)}</h2><p class="muted">${esc(own?'Account owner':ROLE[u.role]||'')}${A?' · '+esc(A.name):''}</p>
-    <div class="pf-tags">${u.mobile?`<span>${ic('phone',14)}+91 ${esc(fmtMob(u.mobile))} <b class="pf-ok">${ic('check',12)}Verified</b></span>`:''}${u.email?`<span>${ic('mail',14)}${esc(u.email)}</span>`:''}${A?`<span>${ic('grid',14)}${esc(A.id)}</span>`:''}</div>
+    <div class="pf-tags">${u.mobile?`<span>${ic('phone',14)}+91 ${esc(fmtMob(u.mobile))}${mobSure(u)?` <b class="pf-ok">${ic('check',12)}Verified</b>`:''}</span>`:''}${u.email?`<span>${ic('mail',14)}${esc(u.email)}</span>`:''}${A?`<span>${ic('grid',14)}${esc(A.id)}</span>`:''}</div>
     ${ph&&u.photo?`<button type="button" class="link" data-act="pfPhotoDel">Remove photo</button>`:''}</section>
    <div class="stack" style="gap:16px">
     <form class="card pad stack" style="gap:14px" data-form="pfSave" novalidate><div class="card-h"><h3>${ic('user',18)} Personal details</h3></div><div class="fields">
       ${fld('Your name','pf_name','text',true,u.name,'autocomplete="name"','full')}
-      ${own?fld('Email (used to log in)','pf_email','email',true,u.email||'','autocomplete="email"','full'):`<label class="field full"><span>Email (used to log in)</span><div class="pf-ro">${ic('mail',16)}${esc(u.email||'—')}<small>Set by your event owner.</small></div></label>`}
-      <label class="field full"><span>Mobile</span><div class="pf-ro">${ic('phone',16)}+91 ${esc(fmtMob(u.mobile||''))}<small>Verified at sign-up. To change it, contact Moi Point support.</small></div></label></div>
+      ${own?fld(mobSure(u)||hasPw?'Email (optional)':'Email (used to log in)','pf_email','email',!(mobSure(u)||hasPw),u.email||'','autocomplete="email"','full'):`<label class="field full"><span>${isLoginId(u.username)?'User ID (used to log in)':'Email (used to log in)'}</span><div class="pf-ro">${ic(isLoginId(u.username)?'user':'mail',16)}${esc(loginName(u)||'—')}<small>Set by your event owner.</small></div></label>`}
+      <label class="field full"><span>Mobile</span><div class="pf-ro">${ic('phone',16)}+91 ${esc(fmtMob(u.mobile||''))}<small>${!own?'Set by your event owner.':mobSure(u)?'Verified. To change it, contact Moi Point support.':otpOn()?'Not confirmed yet. Confirm it to log in with a code.':'To change it, contact Moi Point support.'}</small></div></label>${own&&!mobSure(u)&&otpOn()?`<button type="button" class="btn btn-ghost btn-sm full" style="justify-self:start" data-act="mobAsk">${ic('shield',16)}Confirm my mobile number</button>`:''}</div>
       <div class="btn-row"><button class="btn btn-primary">${ic('check',16)}Save details</button></div></form>
     ${own&&A?`<form class="card pad stack" style="gap:14px" data-form="pfAcc" novalidate><div class="card-h"><h3>${ic('grid',18)} Account details</h3><span class="tag">${esc(A.id)}</span></div><div class="fields">
       ${fld('Account / business name','pa_name','text',true,A.name,'','full')}
@@ -67,20 +69,22 @@ function loginAs(u,remember){
 /* ---------- plan & usage (account owner) ---------- */
 function meter(label,used,limit,unit){const L=lim(limit),pc=L===Infinity?0:Math.min(100,used/L*100);
   return `<div class="meter ${pc>=100?'bad':pc>=80?'warn':''}"><div class="row-between"><span>${label}</span><b>${cr(used)}${L===Infinity?' · unlimited':' of '+cr(limit)}${unit?' '+unit:''}</b></div><div class="mbar"><i style="width:${L===Infinity?6:pc}%"></i></div></div>`}
+function useBars(u){u=u||{};const L=Object.entries(u).sort((a,b)=>b[1]-a[1]).slice(0,8),mx=Math.max(1,...L.map(x=>x[1]));
+  return L.length?`<h3 style="margin-top:6px">Messages by event, so far</h3><div class="bars">${L.map(([k,v])=>`<div class="bar-r"><span>${k==='rem'?'Reminders':esc((S.events.find(e=>e.id===k)||{name:'Deleted event'}).name)}</span><div class="t"><span style="width:${v/mx*100}%"></span></div><b>${cr(v)}</b></div>`).join('')}</div>`:''}
 function vPlan(){const A=myAcc(),pl=planOf(A),st=subState(A),sb=A.sub,dl=daysLeft(sb.end),chg=planCharges(),y=+pl.yearly||0,free=sb.period==='free';
   const feats=FEATS.filter(([k])=>k!=='brand'&&pl.feat[k]);
-  return `<div class="page-head"><div><h1>Plan &amp; usage</h1><p class="sub">Moi Point is free. Buy message credits only if you want receipts and reminders sent on WhatsApp or SMS.</p></div></div>
+  return `<div class="page-head"><div><h1>Plan &amp; usage</h1><p class="sub">Moi Point is free, and so are the WhatsApp and SMS messages it sends for you.</p></div></div>
   ${st==='expired'?`<div class="note bad">${ic('alert',20)}<div><b>Your plan ended on ${dfmt(sb.end)}</b><p>Your events, Moi records and reminders are safe. Pay ${fmt(y)} for one year to open them again.</p></div><button class="btn btn-primary btn-sm" data-act="planSwitch" data-k="free">Pay ${fmt(y)}</button></div>`
    :st==='expiring'?`<div class="note warn">${ic('alert',20)}<div><b>Your free period ends in ${dl} day${dl===1?'':'s'} (${dfmt(sb.end)})</b><p>After that the plan is ${fmt(y)} a year. Pay now so your records stay open without a break.</p></div><button class="btn btn-primary btn-sm" data-act="planSwitch" data-k="free">Pay ${fmt(y)}</button></div>`:''}
   <div class="split"><section class="card pad stack" style="gap:14px"><div class="row-between"><div><span class="lbl">Your plan</span><h2 style="margin-top:4px">${esc(pl.name)}</h2><p class="small muted">${free?'Since '+dfmt(sb.start):`Paid · ${dfmt(sb.start)} – ${dfmt(sb.end)}`}</p></div><span class="plan-price">₹0<small> · Free</small></span></div>
     <ul class="featlist"><li class="yes">${ic('check',16)}Unlimited events</li><li class="yes">${ic('check',16)}Unlimited Moi entries</li><li class="yes">${ic('check',16)}Unlimited helpers (collectors and event admins)</li>${feats.map(([,l])=>`<li class="yes">${ic('check',16)}${l}</li>`).join('')}</ul>
     ${chg?`<p class="small muted plan-hint">${ic('info',14)} ${free?`From ${dfmt(addDays(sb.end,1))}`:`After ${dfmt(sb.end)}`}, the plan is ${fmt(y)} a year.${st==='active'&&(!free||dl<=60)?` <button class="link" data-act="planSwitch" data-k="free">Pay now</button>`:''}</p>`:''}</section>
-  <section class="card pad stack" style="gap:12px"><div class="card-h"><h3>Message charges</h3></div><p class="plan-price">${fmt(RATE())}<small> per message</small></p><p class="small muted">Same price for WhatsApp and SMS, GST included. Buy credits only if you want receipts and reminders sent.</p><p class="small">You have <b>${cr(A.wallet.credits)}</b> credits.</p>${canBuy()&&st!=='expired'?`<button class="btn btn-primary btn-sm" style="align-self:flex-start" data-go="#credits">Buy message credits</button>`:''}</section></div>
+  <section class="card pad stack" style="gap:12px"><div class="card-h"><h3>WhatsApp and SMS messages</h3><span class="pill good">Free</span></div>${msgMeter()}<p class="small muted">Receipts, invitations, thank-you notes and your own reminders count here. ${MSGMAX()>0?`The count starts again after ${dfmt(monthEnd())}.`:''}</p>${limitNote(msgState())}${useBars(A.wallet.usage)}</section></div>
   ${(P().subs||[]).filter(x=>x.acc===A.id).length?`<section class="card pad"><div class="card-h"><h3>Plan history</h3></div><div class="rows">${P().subs.filter(x=>x.acc===A.id).slice().reverse().map(x=>`<div class="row-card" style="cursor:default"><span class="tile-ic" style="margin:0">${ic('card',18)}</span><div class="rc-main"><b>${esc(x.kind||'Changed')} · ${esc(P().plans[x.from].name)} → ${esc(P().plans[x.to].name)}</b><small>${x.start?dfmt(x.start)+' – '+dfmt(x.end):new Date(x.at).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}${x.by?' · by '+esc(x.by):''}</small></div><span class="rc-amt">${x.amount?fmt(x.amount):'₹0'}</span></div>`).join('')}</div></section>`:''}`}
-function applyPlan(k,amount,by,period){const A=myAcc(),from=A.plan;startPlan(A,k,amount,by||me.name,period||(k==='free'?'free':'year'));log(null,'Plan changed',`${P().plans[from].name} → ${P().plans[k].name}${amount?' · '+fmt(amount):''}`);grantMonthly(A);save();closeModal();toast(`You are on the ${P().plans[k].name} plan till ${dfmt(A.sub.end)}`);render()}
+function applyPlan(k,amount,by,period){const A=myAcc(),from=A.plan;startPlan(A,k,amount,by||me.name,period||(k==='free'?'free':'year'));log(null,'Plan changed',`${P().plans[from].name} → ${P().plans[k].name}${amount?' · '+fmt(amount):''}`);save();closeModal();toast(`You are on the ${P().plans[k].name} plan till ${dfmt(A.sub.end)}`);render()}
 
 /* ---------- help & support: tickets go to the Moi Point support inbox ---------- */
-const TCATS=['How to','Payment or credits','Bug or error','Plan and billing','Other'];
+const TCATS=['How to','Payments or messages','Bug or error','Plan and billing','Other'];
 const myTickets=()=>P().tickets.filter(t=>t.acc===me.acc&&(me.role==='admin'||t.user===me.id));
 const tkPill=t=>t.status==='open'?'<span class="pill warn">Waiting for Moi Point</span>':t.status==='answered'?'<span class="pill info">Moi Point replied</span>':'<span class="pill mute">Closed</span>';
 function vHelp(){const ts=myTickets().slice().sort((a,b)=>b.at-a.at),pr=feat('support');
@@ -96,7 +100,7 @@ function tkModal(id){const t=P().tickets.find(x=>x.id===id);if(!t)return;
 
 /* ---------- announcements from Moi Point ---------- */
 function annList(){const A=myAcc();if(!A)return [];const hid=me.dismissed||[];
-  return P().announcements.filter(a=>a.on&&!hid.includes(a.id)&&(a.aud==='all'||a.aud==='plan:'+A.plan||a.aud==='city:'+A.city||(a.aud==='owners'&&me.role==='admin')))}
+  return P().announcements.filter(a=>a.on&&!/message credits/i.test(a.text||'')&&!hid.includes(a.id)&&(a.aud==='all'||a.aud==='plan:'+A.plan||a.aud==='city:'+A.city||(a.aud==='owners'&&me.role==='admin')))}
 function annMedia(a){if(!a)return '';const L=a.vid||a.url;return `${a.img?`<img class="ann-img" src="${a.img}" alt="">`:''}${L?`<div class="ann-links">${a.vid?`<a class="btn btn-ghost btn-sm" href="${esc(a.vid)}" target="_blank" rel="noopener">▶ Watch video</a>`:''}${a.url?`<a class="btn btn-primary btn-sm" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.btn||'Learn more')}</a>`:''}</div>`:''}`}
 function annBanner(){return annList().map(a=>`<div class="note ${a.tone||'info'} ann">${ic('bell',20)}<div style="flex:1;min-width:0"><b>${esc(a.title)}</b><p>${esc(a.text)}</p>${annMedia(a)}</div><button class="icon-btn icon-sm" data-act="annHide" data-id="${a.id}" aria-label="Hide this message">${ic('x',16)}</button></div>`).join('')}
 

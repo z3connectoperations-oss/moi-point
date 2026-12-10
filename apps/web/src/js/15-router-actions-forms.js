@@ -12,7 +12,7 @@ function render(){
   {let ts='';try{ts=localStorage.getItem(K+'-ts')||''}catch(_){}if(ts&&ts!==myTs)syncFromStore()}
   const h=location.hash.slice(1)||'home',root=$('#root');curEv=null;pubEv=null;processDue();try{if(!S.v45)mig45();if(!S.v46)mig46();if(!S.pplV45)pplSeed();if(evAuto())save();remRingCheck()}catch(e){console.error(e)}themeApply(h);try{autoBooks()}catch(e){}if(P().gwPlan&&gwApply())save();document.body.classList.remove('ev-void');
   if(me&&me.role!=='platform'&&myAcc()&&myAcc().status==='suspended'){me=null;try{localStorage.removeItem(SK);sessionStorage.removeItem(SK)}catch(e){}toast('This account is paused by Moi Point. Call support to reopen it.','bad')}
-  if(me&&me.role!=='platform'&&myAcc()){walletSync(myAcc().wallet);grantMonthly(myAcc());
+  if(me&&me.role!=='platform'&&myAcc()){
     if(isExpired(myAcc())&&!['plan','help'].includes(h)){if(me.role==='admin'){toast('Your free year has ended. Pay for the plan to open your events again.','bad');return go('plan')}me=null;try{localStorage.removeItem(SK);sessionStorage.removeItem(SK)}catch(e){}toast('This account’s plan has ended. Ask the owner to renew.','bad');return go('login')}}
   if(h.startsWith('pay-')){root.innerHTML=vPublic(h.slice(4));return after(h)}
   if(/^EV-?\d+$|^EV-\d{4}-\d+$/i.test(h)){root.innerHTML=vPublic(h);return after(h)}
@@ -37,7 +37,7 @@ function render(){
   if(h==='reminders'){root.innerHTML=shell(null,'reminders',vReminders());return after(h)}
   {const mm=h.match(/^messages(?:-(.+))?$/);if(mm){if(!(me&&(me.role==='admin'||S.events.some(e=>e.acc===me.acc&&manages(e.id)))))return go('dashboard');root.innerHTML=shell(null,'guests',vMessages(mm[1]||''));return after(h)}}
   if(h==='guests'){if(!(me.role==='admin'||S.events.some(e=>e.acc===me.acc&&manages(e.id))))return go('dashboard');root.innerHTML=shell(null,'guests',vGuests());return after(h)}
-  if(h==='credits'&&canBuy()){root.innerHTML=shell(null,'credits',vCredits());return after(h)}
+  if(h==='credits')return go(me.role==='admin'?'plan':'dashboard');
   const m=h.match(/^ev-([a-z0-9]+)-([a-z]+)$/);
   if(m){const ev=S.events.find(e=>e.id===m[1]);
     if(!ev||!roleIn(ev.id)){toast('You don’t have access to that event','bad');return go('dashboard')}
@@ -81,7 +81,9 @@ function submitMoi(ctx,f){
   const c={name:v('name'),mobile:normMob(v('mobile')),relationship:(v('rel')==='Other'&&v('rel_o'))?v('rel_o'):v('rel'),place:v('place'),designation:v('des'),address:v('addr'),notes:v('notes')};
   if(v('rel')==='Other'&&!v('rel_o'))return bad(f,px+'_rel_o','Type the relationship');if(v('rel')==='Other')saveCustom('crel',v('rel_o'),accOfEv(ev));
   {const cb=f.querySelector('#'+px+'_consent');if(cb&&cb.checked){c.consent=true;c.consentAt=Date.now()}}
-  const al=v('alt');if(al&&IBASE[evLang(ev)])c.alt={[evLang(ev)]:translit(al,evLang(ev))};
+  const al=v('alt');if(al&&IBASE[evLang(ev)]){const lg=evLang(ev),ae=f.querySelector('#m_alt');c.alt={[lg]:translit(al,lg)};
+    /* a spelling fixed by hand is kept, and the app uses it for this name from now on */
+    if(ae&&ae.dataset.touched&&c.alt[lg]!==translit(c.name,lg)){c.altFix=1;taForget()}}
   const amount=Math.round(+v('amount'));
   if(ctx==='public'&&!mobOk(c.mobile))return bad(f,px+'_mobile',c.mobile?MOBERR:'Enter your mobile number. We send a code to confirm it.');
   if(!c.name)return bad(f,px+'_name','Enter the contributor’s name');
@@ -108,11 +110,12 @@ const ACT={
   ewBack:b=>{const f=b.closest('form'),n=+f.dataset.step;if(n<=1)return closeModal();ewSet(f,n-1)},
   rfmt:b=>{const md=$('.md');const top=md?md.scrollTop:0;receiptModal(b.dataset.id,b.dataset.l,b.dataset.f);const n=$('.md');if(n)n.scrollTop=top},
   userEdit:b=>userEditModal(b.dataset.id),
-  staffCsv:()=>{const rows=[['Name','Username','Mobile','Email','Role','Status','Events and access']].concat(accUsers().map(u=>[u.name,u.username,u.mobile,u.email||'',ROLE[u.role],u.status,u.role==='admin'?'All events':S.eventUsers.filter(a=>a.user_id===u.id).map(a=>{const e=S.events.find(x=>x.id===a.event_id);return e?`${e.name} (${ROLE[a.role]}, ${accessTxt(a)})`:''}).join('; ')]));copy(rows.map(r=>r.map(c=>/[",\n]/.test(String(c))?'"'+String(c).replace(/"/g,'""')+'"':c).join(',')).join('\n'),`Copied ${rows.length-1} people. Paste into Excel or Google Sheets.`)},
-  authTab:b=>{AUTH.tab='pw';render()},
+  staffCsv:()=>{const rows=[['Name','Username','Mobile','Email','Role','Status','Events and access']].concat(accUsers().map(u=>[u.name,loginName(u),u.mobile,u.email||'',ROLE[u.role],u.status,u.role==='admin'?'All events':S.eventUsers.filter(a=>a.user_id===u.id).map(a=>{const e=S.events.find(x=>x.id===a.event_id);return e?`${e.name} (${ROLE[a.role]}, ${accessTxt(a)})`:''}).join('; ')]));copy(rows.map(r=>r.map(c=>/[",\n]/.test(String(c))?'"'+String(c).replace(/"/g,'""')+'"':c).join(',')).join('\n'),`Copied ${rows.length-1} people. Paste into Excel or Google Sheets.`)},
+  authTab:b=>{AUTH.tab=b.dataset.k;AUTH.step='mobile';try{localStorage.setItem(LTK,AUTH.tab)}catch(e){}render()},
+  helperLogin:()=>{AUTH.tab='pw';AUTH.step='mobile';AUTH.helper=false;go('login')},
   pwEye:b=>{const i=document.getElementById(b.dataset.for);if(!i)return;const sh=i.type==='password';i.type=sh?'text':'password';b.classList.toggle('on',sh);b.setAttribute('aria-label',sh?'Hide password':'Show password')},
   fpResend:()=>{if(Date.now()<fp.next)return;fpOtpSend()},fpMobBack:()=>{fp.step='mobile';fp.code='';render();fpFocus('fp_mob')},
-  fpOther:()=>{fpClear();render()},fpLogin:()=>{AUTH.email=fp.u?fp.u.email:'';fpClear();go('login')},
+  fpOther:()=>{fpClear();render()},fpLogin:()=>{AUTH.email=fp.u?fp.u.email:'';AUTH.tab='pw';fpClear();go('login')},
   theme:()=>{const n=themeGet()==='dark'?'light':'dark';try{localStorage.setItem(THK,n)}catch(e){}document.documentElement.dataset.theme=n;render();toast(n==='dark'?'Dark screens on':'Light screens on')},
   bookAgain:b=>{const ev=S.events.find(e=>e.id===b.dataset.id);if(ev&&sendBook(ev,true)){save();render();toast('Moi Book PDF sent again on WhatsApp','good')}},
   qrSay:b=>{const m=S.moi.find(x=>x.id===b.dataset.id),ev=m&&S.events.find(e=>e.id===m.event_id);if(!m)return;qrSpoken.delete(m.id);qrSpeak(ev,m)},
@@ -139,6 +142,7 @@ const ACT={
   otpGo:b=>qrOtpCheck(),otpRe:()=>{const o=qo;if(!o)return;if(Date.now()<o.next)return;qrOtpSend()},otpChange:()=>{closeModal();const i=document.getElementById('p_mobile');if(i){i.focus();i.select&&i.select()}},
   wpCash:b=>{const m=S.moi.find(x=>x.id===b.dataset.id);if(!m)return;const ev=S.events.find(e=>e.id===m.event_id);m.mode='cash';m.status='received';m.collected_by=me.id;m.c.notes=[m.c.notes,'UPI not paid · cash taken at counter'].filter(Boolean).join(' · ');announce(ev,m);notify(ev,m,'received');log(m.event_id,'Updated',`Cash ${fmt(m.amount)} taken from ${m.c.name} instead of UPI · ${m.code}`);save();toast('Marked as Cash Received','good');render()},
   guestOpen:b=>guestModal(b.dataset.key),
+  taPick:b=>{const f=b.closest('form'),a=f.querySelector('#m_alt,#e_alt');if(!a)return;let i=-1;const n=+b.dataset.i,v=b.dataset.v;a.value=a.value.replace(/[\u0B80-\u0BFF]+/g,w=>++i===n?v:w);a.dataset.touched='1';taPickDraw(f)},
   vxGo:b=>vxStart(b.dataset.px||'m',b.dataset.t||'all'),
   vxCancel:()=>vxClose(),
   vxDone:()=>vxFinish(),
@@ -190,18 +194,16 @@ const ACT={
   lmenu:()=>$('#lnav').classList.toggle('open'),
   smCopy:()=>{const t=document.getElementById('smx');if(!t)return;t.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}if(navigator.clipboard)navigator.clipboard.writeText(t.value).then(()=>toast('Copied'),()=>toast(ok?'Copied':'Select the text and copy it'));else toast(ok?'Copied':'Select the text and copy it')},
   pfPhotoDel:()=>{imgBuf.pf_photo=null;const p=document.getElementById('prev-pf_photo');if(p)p.textContent=ini(me.name);toast('Photo will be removed when you save details')},
-  credX:()=>{const p=document.getElementById('credPop');if(p)p.remove()},
   lwf:b=>{ui.lwf=b.dataset.k;const w=$('#lwf');if(w){w.innerHTML=lwfHtml();try{mountQR(w)}catch(e){}const t=w.querySelector('.lwf-body');if(t&&b.closest('.lwf-copy'))w.scrollIntoView({behavior:'smooth',block:'start'});const tb=w.querySelector('.lwf-tabs .on');if(tb)tb.scrollIntoView({block:'nearest',inline:'center'})}},
   ctaManage:()=>go(me?(me.role==='platform'?'admin':'dashboard'):'signup'),
   demo:b=>{AUTH.tab='pw';render();setTimeout(()=>{$('#l_user').value=b.dataset.u;$('#l_pw').value=b.dataset.p},0)},
   forgot:()=>go('forgot'),
   forgotOld:()=>openModal(`${mh('Reset password','We’ll send a reset link to the registered mobile or email.')}<form data-form="forgot"><div class="md-b">${fld('Username, email or mobile','fp_id','text',true)}</div><div class="md-f"><button type="button" class="btn btn-ghost" data-act="close">Cancel</button><button class="btn btn-primary">Send reset link</button></div></form>`),
   logout:()=>{log(null,'Logged out',me.name);save();me=null;ctxSet('');try{localStorage.removeItem(SK);sessionStorage.removeItem(SK)}catch(e){}closeModal();flows.staff=null;go('home')},
-  account:()=>openModal(`${mh(esc(me.name),esc(me.email||me.username)+' · '+(me.role==='admin'?'Account owner':ROLE[me.role]))}<div class="md-b"><button class="pf-head" data-go="#profile"><span class="avatar">${me.photo?`<img src="${me.photo}" alt="">`:esc(ini(me.name))}</span><span><b>Edit my profile</b><small>Name, photo, email, password</small></span>${ic('arrow',18)}</button><div class="sheet-list">
+  account:()=>openModal(`${mh(esc(me.name),esc(loginName(me))+' · '+(me.role==='admin'?'Account owner':ROLE[me.role]))}<div class="md-b"><button class="pf-head" data-go="#profile"><span class="avatar">${me.photo?`<img src="${me.photo}" alt="">`:esc(ini(me.name))}</span><span><b>Edit my profile</b><small>Name, photo, email, password</small></span>${ic('arrow',18)}</button><div class="sheet-list">
     <button data-go="#dashboard">${ic('grid')}<div>${me.role==='admin'?'All events':'My events'}</div></button>
     ${me.role==='admin'?`<button data-go="#staff">${ic('users')}<div>Staff &amp; Access</div></button><button data-go="#plan">${ic('card')}<div>Plan &amp; usage<small>${esc(planOf(myAcc()).name)} plan</small></div></button>`:''}<button data-go="#audit">${ic('clock')}<div>Activity log</div></button><button data-go="#help">${ic('msg')}<div>Help &amp; support</div></button>
     ${me.role==='admin'?`<button data-go="#guests">${ic('users')}<div>Guest list<small>Everyone who gave Moi · invite them</small></div></button>`:''}<button data-go="#reminders">${ic('cal')}<div>Reminders</div></button>
-    ${canBuy()?`<button data-go="#credits">${ic('wallet')}<div>Message credits<small>${cr(S.wallet.credits)} left · ${rateTxt()}</small></div></button>`:''}
     <button data-go="#home">${ic('home')}<div>Website</div></button>
     ${realMe().role==='admin'&&helperAs(realMe()).length?`<button data-act="ctxSwitch">${ic('users')}<div>Switch role<small>${me.__ctx?'Now: helper':'Now: event owner'}</small></div></button>`:''}<button data-act="resetDemo">${ic('undo')}<div>Reset sample data<small>Restore Kavi Birthday Function and the other demo events</small></div></button>
     <button data-act="logout">${ic('logout')}<div>Log out</div></button></div></div>`),
@@ -211,11 +213,7 @@ const ACT={
     <div class="btn-row">${me.role==='admin'?`<button class="btn btn-primary" data-act="evNew">${ic('plus')}Create Event</button>`:''}<button class="btn btn-ghost" data-go="#dashboard">${me.role==='admin'?'All events dashboard':'My events'}</button></div></div>`)},
   more:()=>{const ev=curEv;const rest=TABS.filter(t=>can(ev.id,t[0])&&!['overview','receive','list','expenses'].includes(t[0]));openModal(`${mh('More',esc(ev.name))}<div class="md-b"><div class="sheet-list">${rest.map(t=>`<button data-go="#ev-${ev.id}-${t[0]}">${ic(t[2])}<div>${t[1]}</div>${ic('arrow',16)}</button>`).join('')}<button data-go="#dashboard">${ic('grid')}<div>${me.role==='admin'?'All events':'My events'}</div></button></div></div>`)},
   notifs:()=>{const ns=myNotifs().sort((a,b)=>b.at-a.at).slice(0,30);
-    openModal(`${mh('Notifications','WhatsApp and SMS use 1 credit each. In-app reminders are free.')}<div class="md-b">${ns.length?`<div class="rows">${ns.map(n=>`<div class="row-card" style="cursor:default;align-items:flex-start"><span class="tile-ic" style="margin:0">${ic(n.channel==='WhatsApp'?'msg':n.channel==='SMS'?'phone':'bell',18)}</span><div class="rc-main"><b style="white-space:normal">${esc(n.text)}</b>${n.media?annMedia(n.media):''}<small>${n.channel} · to ${esc(n.to)} · ${new Date(n.at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'numeric',minute:'2-digit'})}</small></div><span class="pill ${n.status==='Sent'?'good':n.status==='Queued'?'warn':'bad'}">${n.status}</span></div>`).join('')}</div>`:emptyBox('Nothing yet','Turn on WhatsApp or SMS in event Settings, or add a reminder.')}</div>`)},
-  buy:()=>online()?buyModal():toast('Buying credits needs internet','bad'),pack:b=>buyPay(+b.dataset.q),
-  buySim:()=>{const q=buyQ,cc=buyCode,pr=priceOf(q,cc&&cc.disc),bonus=cc?cc.bonus:0;{const ok=document.getElementById('buy_ok');if(ok&&!ok.checked){const l=document.getElementById('buyOkL');if(l){l.classList.add('invalid');l.scrollIntoView({block:'center'});ok.addEventListener('change',()=>l.classList.remove('invalid'),{once:true})}return toast('Tick the box to agree to the no-refund terms','bad')}}if(q+bonus>P().stock)return stockAlert(q+bonus,'pay'),toast(`Only ${cr(P().stock)} credits are available right now. Choose a smaller pack.`,'bad');
-    P().stock-=q+bonus;addCredits(curAcc(),q+bonus,pr.total,cc?`${cr(q)} credits + code ${cc.c.code}`:`${cr(q)} credits`,'MP-PAY-'+Date.now().toString().slice(-6),cc?cc.c.code:null);if(cc)cc.c.used=(cc.c.used||0)+1;buyCode=null;
-    log(null,'Credits purchased',`${cr(q+bonus)} credits · ${fmt(pr.total)}${cc?' · code '+cc.c.code:''}`);save();closeModal();toast(`${cr(q+bonus)} credits added. Messages are ready to send.`);render()},
+    openModal(`${mh('Notifications','Receipts, reminders and messages')}<div class="md-b">${ns.length?`<div class="rows">${ns.map(n=>`<div class="row-card" style="cursor:default;align-items:flex-start"><span class="tile-ic" style="margin:0">${ic(n.channel==='WhatsApp'?'msg':n.channel==='SMS'?'phone':'bell',18)}</span><div class="rc-main"><b style="white-space:normal">${esc(n.text)}</b>${n.media?annMedia(n.media):''}<small>${n.channel} · to ${esc(n.to)} · ${new Date(n.at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'numeric',minute:'2-digit'})}</small></div><span class="pill ${n.status==='Sent'?'good':n.status==='Queued'?'warn':'bad'}">${n.status}</span></div>`).join('')}</div>`:emptyBox('Nothing yet','Turn on WhatsApp or SMS in event Settings, or add a reminder.')}</div>`)},
   logoRemove:()=>{imgBuf.logo=null;const p=$('#prev-logo');if(p)p.innerHTML=''},
   remNew:()=>remModal(),remEdit:b=>remModal(b.dataset.id),remFromMoi:b=>remModal(null,b.dataset.id),
   remTab:b=>{ui.remTab=b.dataset.k;render()},
@@ -295,7 +293,7 @@ const ACT={
   rep:b=>{ui.rep=b.dataset.k;render()},
   ntf:b=>{const e=curEv;e.notify=e.notify||{};const k=b.dataset.k;e.notify[k]=!e.notify[k];const l=k==='wa'?'WhatsApp':'SMS';
     log(e.id,'Updated',`${l} receipts ${e.notify[k]?'on':'off'}`);save();render();
-    toast(e.notify[k]?(crState()==='zero'?`${l} is on, but there are no credits. Buy credits to start sending.`:`${l} receipts on · ${rateTxt()}`):`${l} receipts off`,e.notify[k]&&crState()==='zero'?'bad':'')},
+    toast(e.notify[k]?(msgState()==='zero'?`${l} is on, but this month’s messages are used up.`:`${l} receipts on`):`${l} receipts off`,e.notify[k]&&msgState()==='zero'?'bad':'')},
   copyCsv:b=>{const ev=curEv;let rows;
     if(b.dataset.kind==='moi'){const PS=new Set(pinsOf(ev));rows=[['Entry ID','Special guest','Name','Mobile','Relationship','Place','Designation','Amount','Payment Mode','Date','Time','Collected By','Status'],...filteredMoi(ev).map(m=>[m.code,PS.has(m.id)?'★ Special guest':'',m.c.name,m.c.mobile,m.c.relationship,m.c.place,m.c.designation,m.amount,MODE[m.mode],m.date,m.time,uname(m.collected_by),STATUS[m.status][0]])]}
     else{const d=repData(ev);rows=[d.h.map(h=>h.t),...d.rows,...(d.foot?[d.foot]:[])].map(r=>r.map(c=>String(c).replace(/<[^>]+>/g,'').replace(/[₹,]/g,'').replace('− ','-')))}
@@ -307,19 +305,18 @@ const FORMS={
   moiVoid:f=>{const m=S.moi.find(x=>x.id===f.dataset.id),r=f.querySelector('#mv_r').value.trim();if(!r)return bad(f,'mv_r','Add a reason');m.void={reason:r,by:me.id,at:Date.now(),was:m.status};m.status='void';log(m.event_id,'Voided',`Moi ${m.code} · ${amtTxt(m)} from ${m.c.name} · ${r}`);save();closeModal();toast('Entry voided');render()},
   evVoid:f=>{const e=curEv,r=f.querySelector('#ev_r').value.trim();if(!f.querySelector('#ev_ok')||!f.querySelector('#ev_ok').checked)return bad(f,'ev_ok','Tick the box to confirm. Void can’t be undone.');if(!r)return bad(f,'ev_r','Add a reason');e.void={reason:r,by:me.id,at:Date.now(),was:e.status};e.status='void';log(e.id,'Event voided',`${e.no} · ${e.name} · ${r}`);save();closeModal();toast('Event voided');render()},
   userEdit:f=>{const u=S.users.find(x=>x.id===f.dataset.id),v=id=>f.querySelector('#'+id).value.trim(),mob=v('ue_mobile').replace(/\D/g,'');
-    if(!v('ue_name'))return bad(f,'ue_name','Enter a name');if(!mobOk(mob))return bad(f,'ue_mobile',MOBERR);if(S.users.some(x=>x.id!==u.id&&x.mobile===mob&&x.role!=='platform'))return bad(f,'ue_mobile','Another login already uses this number');
-    const em=v('ue_email');if(em&&!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em))return bad(f,'ue_email','Enter a valid email');if(!em&&u.role!=='admin'&&u.role!=='platform')return bad(f,'ue_email','Enter the email they log in with');if(em&&S.users.some(x=>x.id!==u.id&&(x.email||'').toLowerCase()===em.toLowerCase()))return bad(f,'ue_email','Another login already uses this email');{const np=f.querySelector('#ue_pw');if(np&&np.value&&!pwOk(np.value))return bad(f,'ue_pw','Use 8 or more characters with letters and numbers, or tap Suggest a strong password')}
+    if(!v('ue_name'))return bad(f,'ue_name','Enter a name');if(!mobOk(mob))return bad(f,'ue_mobile',MOBERR);if(S.users.some(x=>x.id!==u.id&&x.mobile===mob&&x.role!=='platform'&&x.acc===u.acc))return bad(f,'ue_mobile','Another login already uses this number');
+    const em=v('ue_email');if(em&&!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em))return bad(f,'ue_email','Enter a valid email');if(!em&&u.role!=='admin'&&u.role!=='platform'&&!isLoginId(u.username))return bad(f,'ue_email','Enter the email they log in with');if(em&&S.users.some(x=>x.id!==u.id&&(x.email||'').toLowerCase()===em.toLowerCase()))return bad(f,'ue_email','Another login already uses this email');{const np=f.querySelector('#ue_pw');if(np&&np.value&&!pwOk(np.value))return bad(f,'ue_pw','Use 8 or more characters with letters and numbers, or tap Suggest a strong password')}
     const ch=[];const as=S.eventUsers.filter(a=>a.user_id===u.id&&f.querySelector('#ue'+a.id+'_role'));
     for(const a of as){const acc=readAccess(f,'ue'+a.id);if(acc.err)return bad(f,acc.err[0],acc.err[1]);a._acc=acc}
-    if(u.name!==v('ue_name'))ch.push('name');if(u.mobile!==mob)ch.push('mobile');u.name=v('ue_name');u.mobile=mob;u.email=em;if(em&&u.role!=='admin'&&u.role!=='platform')u.username=em.toLowerCase();{const np=f.querySelector('#ue_pw');if(np&&np.value){setPw(u,np.value);ch.push('password changed by owner')}}const st=f.querySelector('#ue_status');if(st&&st.value!==u.status){u.status=st.value;ch.push(st.value==='active'?'enabled':'disabled')}
+    if(u.name!==v('ue_name'))ch.push('name');if(u.mobile!==mob)ch.push('mobile');u.name=v('ue_name');u.mobile=mob;u.email=em;if(em&&u.role!=='admin'&&u.role!=='platform'&&!isLoginId(u.username))u.username=em.toLowerCase();let npw='';{const np=f.querySelector('#ue_pw');if(np&&np.value){npw=np.value;setPw(u,npw);ch.push('password changed by owner')}}const st=f.querySelector('#ue_status');if(st&&st.value!==u.status){u.status=st.value;ch.push(st.value==='active'?'enabled':'disabled')}
     as.forEach(a=>{const rm=f.querySelector('#ue'+a.id+'_rm').checked;if(rm){S.eventUsers=S.eventUsers.filter(x=>x.id!==a.id);ch.push('removed from an event');return}const r=f.querySelector('#ue'+a.id+'_role').value;if(r!==a.role){a.role=r;ch.push('role → '+ROLE[r])}if(JSON.stringify(a.access||{mode:'always'})!==JSON.stringify(a._acc)){a.access=a._acc;ch.push('access → '+accessTxt(a))}{const np=readPerm(f,'ue'+a.id);if(np&&JSON.stringify(np)!==JSON.stringify(a.perm||{})){a.perm=np;ch.push('permissions')}}delete a._acc});
     if(u.role!=='admin'){const roles=S.eventUsers.filter(a=>a.user_id===u.id).map(a=>a.role);if(roles.length)u.role=roles.includes('manager')?'manager':'collector'}
-    log(null,'Updated',`${u.name}: ${ch.join(', ')||'details'}`);save();closeModal();toast('Saved');render()},
+    log(null,'Updated',`${u.name}: ${ch.join(', ')||'details'}`);save();closeModal();toast('Saved');render();if(npw&&u.role!=='admin'&&u.role!=='platform')loginCards([{name:u.name,role:u.role,mobile:u.mobile,login:loginName(u),pw:npw}],'New password is ready')},
   planPay:f=>{const k=f.dataset.k,p=P().plans[k],A=myAcc(),per='year',amt=+p.yearly;
     const from=A.plan===k&&!isExpired(A)?addDays(A.sub.end,1):null;if(from){const prev=A.sub;startPlan(A,k,amt,me.name,per,from);A.sub.start=prev.start;log(null,'Plan renewed',`${p.name} till ${dfmt(A.sub.end)} · ${fmt(amt)}`);save();closeModal();toast(`Renewed till ${dfmt(A.sub.end)}`);return render()}
     applyPlan(k,amt,me.name,per)},
-  otpSend:f=>{const m=f.querySelector('#o_mobile').value.replace(/\D/g,'');if(!needAll(f,[['o_mobile',mobOk(m),MOBERR]]))return;
-    {const ex=userByMobile(m);if(ex&&NONHELPER(ex)){AUTH.email='';toast('This number already has an account. Log in with your email and password.','bad');return go('login')}}
+  otpSend:f=>{const m=f.querySelector('#o_mobile').value.replace(/\D/g,'');if(!needAll(f,[['o_mobile',mobOk(m),MOBERR]]))return;const rem=f.querySelector('#l_rem');if(rem)AUTH.remember=rem.checked;
     if(AUTH.mobile!==m)AUTH.sends=0;AUTH.mobile=m;sendOtp('sms')},
   otpVerify:f=>{const c=f.querySelector('#otp_code').value.replace(/\D/g,'');if(!needAll(f,[['otp_code',c.length===6,'Enter the 6-digit code']]))return;
     if(Date.now()-AUTH.sent>10*60e3)return needAll(f,[['otp_code',false,'This code expired. Tap Resend code.']]);
@@ -329,15 +326,15 @@ const FORMS={
     if(!mob||AUTH.verified!==mob||NONHELPER(userByMobile(mob))){AUTH.step='mobile';return render()}
     const emOk=/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email),used0=emOk&&userByEmail(email),hm=userByMobile(mob),upg=(used0&&!NONHELPER(used0)&&(!hm||hm===used0)?used0:null)||(!used0&&hm&&!NONHELPER(hm)?hm:null),used=used0&&used0!==upg?used0:null;
     if(!needAll(f,[['su_name',!!name,'Enter your name'],['su_email',emOk&&!used,!email?'Enter your email':!emOk?'Enter a valid email, e.g. name@gmail.com':'This email already has an account. Log in or use another email.'],['su_pw',pwOk(pw),'Use 8 or more characters with letters and numbers'],['su_pw2',!!pw2&&pw2===pw,!pw2?'Type the password again':'The two passwords are not the same'],['su_dist',!!v('su_dist'),'Add your district'],['su_city',!!v('su_city'),'Add your city or town'],['su_terms',f.querySelector('#su_terms').checked,'Please agree to the terms to continue']]))return;
-    let n=S.accounts.length+1001;while(accById('A'+n))n++;const kind=v('su_kind'),tr=+P().pricing.trial||0,state=v('su_state'),dist=v('su_dist'),city=v('su_city');
+    let n=S.accounts.length+1001;while(accById('A'+n))n++;const kind=v('su_kind'),state=v('su_state'),dist=v('su_dist'),city=v('su_city');
     const u=upg?Object.assign(upg,{acc:'A'+n,name,email,mobile:mob,oldUser:upg.username!==email?upg.username:upg.oldUser,username:email,role:'admin',status:'active',helperFrom:upg.acc,photo:imgBuf.su_photo||upg.photo||null}):{id:uid('u'),acc:'A'+n,name,email,mobile:mob,username:email,role:'admin',status:'active',photo:imgBuf.su_photo||null};setPw(u,pw);
     const A={id:'A'+n,name:v('su_biz')||name+(kind==='Family'?' Family':''),kind,owner:u.id,city,district:dist,state,signup:today(),source:v('su_src'),plan:P().defaultPlan||'free',status:'active',lang:UIL==='ta'?'ta':'en',
       wallet:{credits:0,used:0,usage:{},purchases:[]},grants:{},onboard:{}};
-    if(!upg)S.users.push(u);S.accounts.push(A);startPlan(A,A.plan,0,'Sign-up');if(tr)addCredits(A,tr,0,'Welcome credits','WELCOME');
+    if(!upg)S.users.push(u);S.accounts.push(A);startPlan(A,A.plan,0,'Sign-up');
     me=u;try{localStorage.setItem(SK,u.id)}catch(e){}AUTH.step='mobile';AUTH.mobile='';AUTH.verified='';AUTH.sends=0;imgBuf.su_photo=null;
     log(null,'Account created',`${A.name} · ${city}, ${dist}, ${state} · via ${A.source}`);log(null,'Logged in',u.name);save();toast(`Welcome, ${first(name)}! From next time, log in with ${email}.`);go('dashboard')},
   pfSave:f=>{const v=id=>{const e=f.querySelector('#'+id);return e?e.value.trim():null},name=v('pf_name'),em=v('pf_email');const ok=em===null||/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em),dup=em&&ok&&S.users.some(x=>x!==me&&x.email&&x.email.toLowerCase()===em.toLowerCase());
-    if(!needAll(f,[['pf_name',!!name,'Enter your name'],...(em!==null?[['pf_email',ok&&!dup,!em?'Enter your email':!ok?'Enter a valid email':'Another account uses this email']]:[])]))return;
+    if(!needAll(f,[['pf_name',!!name,'Enter your name'],...(em!==null?[['pf_email',em?ok&&!dup:!me.email||mobSure(me)||!!me.pwHint,!em?'Keep an email, or confirm your mobile number first':!ok?'Enter a valid email':'Another account uses this email']]:[])]))return;
     me.name=name;if(em!==null){if(me.username===me.email)me.username=em.toLowerCase();me.email=em.toLowerCase()}if(imgBuf.pf_photo!==undefined)me.photo=imgBuf.pf_photo;delete imgBuf.pf_photo;log(null,'Profile updated',me.name);save();toast('Profile saved','good');render()},
   pfAcc:f=>{const A=myAcc();if(!A)return;const v=id=>f.querySelector('#'+id).value.trim();if(!needAll(f,[['pa_name',!!v('pa_name'),'Enter the account name'],['pa_dist',!!v('pa_dist'),'Add the district'],['pa_city',!!v('pa_city'),'Add the city or town']]))return;
     Object.assign(A,{name:v('pa_name'),kind:v('pa_kind'),state:v('pa_state'),district:v('pa_dist'),city:v('pa_city')});log(null,'Account details updated',A.name);save();toast('Account details saved','good');render()},
@@ -359,7 +356,6 @@ const FORMS={
     const n=P().tickets.length+1001;P().tickets.push({id:'TK'+n,acc:me.acc,user:me.id,subject:sub,cat:f.querySelector('#tk_cat').value,status:'open',at:Date.now(),msgs:[{from:'customer',name:me.name,text:msg,at:Date.now()}]});
     log(null,'Support question sent',sub);save();toast('Sent. Moi Point support will reply here.');render()},
   tkReply:f=>{const t=P().tickets.find(x=>x.id===f.dataset.id),msg=f.querySelector('#tr_msg').value.trim();if(!msg)return bad(f,'tr_msg','Type your reply');t.msgs.push({from:'customer',name:me.name,text:msg,at:Date.now()});t.status='open';save();tkModal(t.id);render()},
-  coupon:f=>{const c=f.querySelector('#cp_code').value.trim();if(!c)return toast('Type the offer code','bad');buyPay(buyQ,c)},
   login:f=>{const id=f.querySelector('#l_user').value.trim().toLowerCase(),pw=f.querySelector('#l_pw').value;
     if(!needAll(f,[['l_user',!!id,'Enter your email'],['l_pw',!!pw,'Enter your password']]))return;
     const u=S.users.find(x=>x.username.toLowerCase()===id||(x.email&&x.email.toLowerCase()===id)||x.oldUser===id);
@@ -376,7 +372,7 @@ const FORMS={
       if(metal&&!(gr>0))return bad(f,'e_grams','Enter the weight in grams');if(!metal&&!v('item'))return bad(f,'e_item','Say what was given');
       Object.assign(m,{kind:k,amount:0,mode:'item',utr:'',shot:null,gift:{grams:metal?gr:'',purity:metal?v('purity'):'',item:v('item'),qty:+v('qty')||1,photo:imgBuf.eitem||null},est:Math.round(+v('est'))||0})}
     Object.assign(m.c,{name:v('name'),mobile:mob,relationship:v('rel'),place:v('place'),designation:v('des'),address:v('addr'),notes:v('notes')});
-    const ea=f.querySelector('#e_alt');if(ea){m.c.alt=m.c.alt||{};if(ea.dataset.touched&&ea.value.trim())m.c.alt[ea.dataset.lg]=translit(ea.value.trim(),ea.dataset.lg);else delete m.c.alt[ea.dataset.lg]}
+    const ea=f.querySelector('#e_alt');if(ea){m.c.alt=m.c.alt||{};const lg=ea.dataset.lg,al=ea.dataset.touched?translit(ea.value.trim(),lg):'';if(al&&al!==translit(m.c.name,lg)){m.c.alt[lg]=al;m.c.altFix=1}else if(al)m.c.alt[lg]=al;else{delete m.c.alt[lg];delete m.c.altFix}taForget()}
     m.status=k==='cash'?(v('status')||m.status):'received';m.date=v('date')||m.date;m.time=v('time')||m.time;m.c.updatedAt=Date.now();m.ref=v('ref');try{pplPut(moiPpl(m),'moi',m.c.updatedAt)}catch(_){}
     const after=amtTxt(m);imgBuf.eshot=imgBuf.eitem=null;
     log(m.event_id,'Updated',`Moi ${m.code}${before!==after?` · ${before} → ${after}`:''}`);save();closeModal();toast('Entry updated');render()},
@@ -402,18 +398,18 @@ const FORMS={
     const data={name:v('name'),type:(v('type')==='Other'&&v('type_o'))?v('type_o'):v('type'),status:v('status')||(f.dataset.id?(S.events.find(x=>x.id===f.dataset.id)||{}).status:'active'),date:v('date'),start:v('start'),end:v('end'),venue:v('venue'),address:v('address'),organizer:v('org'),orgMobile:om,...(f.querySelector('#'+px+'orge')?{orgEmail:f.querySelector('#'+px+'orge').value.trim().toLowerCase()}:{}),desc:v('desc'),logo:imgBuf.logo?imgBuf.logo.url:null,logoW:imgBuf.logo?imgBuf.logo.w:null,logoH:imgBuf.logo?imgBuf.logo.h:null,logoT:imgBuf.logo?(imgBuf.logo.t?1:0):0,lang:v('lang')||'ta'};
     Object.assign(data,pay);const vc=f.querySelector('#'+px+'voice');if(vc){const vm=f.querySelector(`input[name="${px}vmode"]:checked`),acts={};VACTS.forEach(([k])=>{const x=f.querySelector('#'+px+'va_'+k);acts[k]=x&&!x.checked?0:1});data.voice={on:vm?vm.value==='on':vc.checked,lang:v('vlang')||'same',tone:v('vtone')||'warm',acts};const A=myAcc();if(A)A.voice={on:data.voice.on&&acts.rem!==0,lang:data.voice.lang,tone:data.voice.tone}}{const rf=f.querySelector(`input[name="${px}rformat"]:checked`);if(rf)data.rformat=rf.value}
     const nwa=f.querySelector('#n_wa');if(nwa)data.notify={wa:nwa.checked,sms:f.querySelector('#n_sms').checked};
-    if(data.notify&&(data.notify.wa||data.notify.sms)&&crState()!=='ok')setTimeout(()=>toast(crState()==='zero'?'Messages are on, but you have no credits. Buy credits so receipts go out.':'Messages are on. Credits are running low.','bad'),3000);
+    if(data.notify&&(data.notify.wa||data.notify.sms)&&msgState()==='zero')setTimeout(()=>toast('Receipts are on, but this month’s messages are used up.','bad'),3000);
     if(f.dataset.id){const e=S.events.find(x=>x.id===f.dataset.id);Object.assign(e,data);log(e.id,'Updated','Event details');save();closeModal();toast('Event saved');render()}
-    else{S.evSeq=(S.evSeq||0)+1;const e={id:uid('e'),no:evNo(S.evSeq),acc:me.acc,token:tok(),created_by:me.id,created_at:today(),upi:'',payee:data.organizer,gateway:'none',notify:{wa:true,sms:false,email:false},...data};S.events.push(e);log(e.id,'Event created',e.name);{const fcr=grantEventCredits(e);if(fcr)setTimeout(()=>toast(fcr+' free message credits added for this event','good'),1400)}
-      team.people.forEach(p=>{const lk=p.link&&S.users.find(x=>x.id===p.link);const u=lk||{id:uid('u'),acc:me.acc,name:p.name,email:p.username,mobile:p.mobile,username:p.username,role:p.role,status:'active'};if(!lk){setPw(u,p.pw);S.users.push(u)}[e.id,...p.others].forEach(eid=>grantEv(eid,u,p.role,eid===e.id?p.access:{mode:'always'},p.perm||undefined));log(e.id,lk?'Helper linked':'User created',`${u.name} · ${ROLE[u.role]} · ${1+p.others.length} event${p.others.length?'s':''}`)});
+    else{S.evSeq=(S.evSeq||0)+1;const e={id:uid('e'),no:evNo(S.evSeq),acc:me.acc,token:tok(),created_by:me.id,created_at:today(),upi:'',payee:data.organizer,gateway:'none',notify:{wa:true,sms:false,email:false},...data};S.events.push(e);log(e.id,'Event created',e.name);
+      team.people.forEach(p=>{const lk=p.link&&S.users.find(x=>x.id===p.link);const u=lk||{id:uid('u'),acc:me.acc,name:p.name,email:p.email,mobile:p.mobile,username:p.username,role:p.role,status:'active'};if(!lk){setPw(u,p.pw);S.users.push(u)}[e.id,...p.others].forEach(eid=>grantEv(eid,u,p.role,eid===e.id?p.access:{mode:'always'},p.perm||undefined));log(e.id,lk?'Helper linked':'User created',`${u.name} · ${ROLE[u.role]} · ${1+p.others.length} event${p.others.length?'s':''}`)});
       team.existing.forEach(x=>{const u=S.users.find(y=>y.id===x.id);if(!u)return;grantEv(e.id,u,x.role);log(e.id,'Updated',`${u.name} given ${ROLE[x.role]} access`)});
-      const nt=team.people.length+team.existing.length;if(!nt&&myAcc())myAcc().onboard.self=true;save();closeModal();toast(nt?`Event created with ${nt} helper${nt>1?'s':''}`:'Event created. You are the Moi collector.');go(`ev-${e.id}-overview`)}},
+      const nt=team.people.length+team.existing.length;if(!nt&&myAcc())myAcc().onboard.self=true;save();closeModal();toast(nt?`Event created with ${nt} helper${nt>1?'s':''}`:'Event created. You are the Moi collector.');go(`ev-${e.id}-overview`);loginAfter(team.people)}},
 
   invite:f=>{msgSave();const ev=S.events.find(e=>e.id===inv.ev),gs=msgGuests(),t=inv.text.trim()||f.querySelector('#inv_text').value.trim();if(!t)return bad(f,'inv_text','Write the message');if(!inv.wa&&!inv.sms)return toast('Pick WhatsApp or SMS','bad');if(!gs.length)return toast('No guest with a mobile number here','bad');
     for(const k of ['vlink','link'])if(inv[k]&&!/^https?:\/\/\S+\.\S+/.test(inv[k]))return bad(f,'inv_'+k,'Paste the full link, starting with https://');
-    let sent=0,wait=0;const recips=[];gs.forEach(g=>{const body=inv._fill(t,g)+[inv.vlink,inv.link].filter(Boolean).map(x=>'\n'+x).join('');[inv.wa?'WhatsApp':'',inv.sms?'SMS':''].filter(Boolean).forEach(ch=>{const tag=ch==='WhatsApp'?[inv.img?'[Photo] ':'',inv.video?'[Video] ':''].join(''):'';const st=sendMsg(ch,g.mobile,tag+body,ev?ev.id:null);if(st==='Sent')sent++;else wait++;recips.push({k:g.key,nm:g.name,mob:g.mobile,ch:ch==='WhatsApp'?'wa':'sms',st:st==='Sent'?'sent':st==='Queued'?'queue':'credit'})})});
+    let sent=0,wait=0;const recips=[];gs.forEach(g=>{const body=inv._fill(t,g)+[inv.vlink,inv.link].filter(Boolean).map(x=>'\n'+x).join('');[inv.wa?'WhatsApp':'',inv.sms?'SMS':''].filter(Boolean).forEach(ch=>{const tag=ch==='WhatsApp'?[inv.img?'[Photo] ':'',inv.video?'[Video] ':''].join(''):'';const st=sendMsg(ch,g.mobile,tag+body,ev?ev.id:null);if(st==='Sent')sent++;else wait++;recips.push({k:g.key,nm:g.name,mob:g.mobile,ch:ch==='WhatsApp'?'wa':'sms',st:st==='Sent'?'sent':st==='Queued'?'queue':'limit'})})});
     const kl=(MSGK.find(k=>k[0]===inv.kind)||['','Message'])[1];S.msgLog.unshift({id:uid('ml'),acc:me.acc,ev:ev?ev.id:null,kind:inv.kind,text:t,img:inv.img&&inv.img.length<250000?inv.img:(inv.img?1:0),video:inv.video?(inv.vname||'video'):'',vlink:inv.vlink||'',link:inv.link,n:gs.length,recips,lg:inv.lg,sample:inv._fill(t,gs[0]),ch:[inv.wa?'WhatsApp':'',inv.sms?'SMS':''].filter(Boolean).join(' + '),at:Date.now(),by:me.name});S.msgLog=S.msgLog.slice(0,60);
-    log(ev?ev.id:null,kl+' sent',`${gs.length} guest${gs.length===1?'':'s'}${ev?' · '+ev.name:''}`);save();closeModal();gst.sel.clear();toast(wait?`${sent} sent · ${wait} waiting for credits or internet`:`${kl} sent to ${gs.length} guest${gs.length===1?'':'s'}`,wait?'bad':'good');render()},
+    log(ev?ev.id:null,kl+' sent',`${gs.length} guest${gs.length===1?'':'s'}${ev?' · '+ev.name:''}`);save();closeModal();gst.sel.clear();toast(wait?`${sent} sent · ${wait} not sent yet`:`${kl} sent to ${gs.length} guest${gs.length===1?'':'s'}`,wait?'bad':'good');render()},
   vxgFill:()=>vxgFill(),
   qrOtp:f=>qrOtpCheck(f),
   lLead:f=>{closeModal();lSaveLead(f,'ll_',f.dataset.kind)},
@@ -459,8 +455,7 @@ const FORMS={
     const p={id:uid('p'),event_id:ev.id,...fields,by:me.id,created_at:Date.now()};
     S.payouts.push(p);log(ev.id,'Payout recorded',`${fmt(amt)} to ${p.to} · ${POMODE[mode]} · ${p.purpose}`);speakAct(ev,'po',p);
     const wa=f.querySelector('#po_wa');let st='';if(wa&&wa.checked&&mob){st=sendMsg('WhatsApp',mob,`${ev.name}: ${fmt(amt)} payout recorded to ${p.to} for ${p.purpose} on ${dfmt(p.date)}, ${tfmt(p.time)}. Handed over by ${me.name}. — Moi Point`,ev.id)}
-    imgBuf.po=null;save();closeModal();toast(`Payout of ${fmt(amt)} recorded${st==='Sent'?' · WhatsApp sent':st==='Queued'?' · WhatsApp queued':st?' · WhatsApp not sent (no credits)':''}`);render()},
-  buyCustom:f=>{const q=Math.round(+f.querySelector('#bq').value);if(!(q>=100))return bad(f,'bq','Enter 100 or more messages');buyPay(q)},
+    imgBuf.po=null;save();closeModal();toast(`Payout of ${fmt(amt)} recorded${st==='Sent'?' · WhatsApp sent':st==='Queued'?' · WhatsApp queued':st?' · WhatsApp not sent':''}`);render()},
   rem:f=>{const v=id=>f.querySelector('#rm_'+id).value.trim();
     if(!v('title'))return bad(f,'rm_title','Add a title');if(!v('person'))return bad(f,'rm_person','Whose function is it?');if(!v('date'))return bad(f,'rm_date','Pick the function date');
     const mob=normMob(v('mobile'));if(mob&&!mobOk(mob))return bad(f,'rm_mobile',MOBERR);
@@ -495,4 +490,9 @@ function wzSet(f,n){f.dataset.step=n;const desk=wzDesk();
   f.querySelectorAll('.wz-bar li').forEach(li=>{const k=+li.dataset.s;li.classList.toggle('on',desk&&n<3?k<3:k===n);li.classList.toggle('done',k<n&&!(desk&&n<3))});
   if(n===3){const ev=S.events.find(e=>e.id===flows.staff.eid);$('#wzPrev').innerHTML=previewHtml(ev,f)}
   const st=$('#wzSubmitTxt');if(st)st.textContent=flows.staff.kind==='cash'&&flows.staff.mode==='online'?'Generate payment QR':'Submit Moi';
+  if(!desk){window.scrollTo(0,0);const a=n===2&&f.querySelector('#m_amount');if(a&&!a.value)a.focus({preventScroll:true});return}
   const top=f.getBoundingClientRect().top+window.scrollY-80;window.scrollTo(0,Math.max(0,top))}
+/* the keyboard's Enter goes mobile → name → town → work → amount → preview, skipping what is already filled */
+document.addEventListener('keydown',e=>{const t=e.target;if(e.key!=='Enter'||e.defaultPrevented||!t.form||t.form.dataset.form!=='moi'||+t.form.dataset.step>2)return;const ids=['m_mobile','m_name','m_alt','m_place','m_des'],i=ids.indexOf(t.id);if(i<0)return;e.preventDefault();
+  document.querySelectorAll('.ac-list').forEach(b=>{b.hidden=true});const f=t.form,nx=ids.slice(i+1).filter(x=>x!=='m_alt').map(x=>f.querySelector('#'+x)).find(x=>x&&!x.value.trim());if(nx)return nx.focus();
+  if(wzDesk()){const a=f.querySelector('#m_amount');if(a&&!a.value)return a.focus()}ACT.wzNext(f.querySelector('[data-act=wzNext]'))})

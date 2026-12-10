@@ -1,8 +1,10 @@
 // The same app with testing tools off, as it would run on a real server, connected to a stand-in provider.
 import { PrismaClient } from '@prisma/client';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
@@ -54,7 +56,7 @@ const number = () => `9${String(Date.now() + Math.floor(Math.random() * 1000)).s
 describe('connecting a provider, exactly as the automation report describes', () => {
   test('each message arrives as signed JSON with the fields in the report', async () => {
     const mobile = number();
-    await post('/api/auth/signup/otp', { mobile });
+    await post('/api/auth/otp/send', { mobile });
     const { secret, m } = await until('the message', () => received.find((r) => r.m.to === mobile));
     assert.equal(secret, SECRET);
     assert.equal(m.trigger, 'M1');
@@ -71,7 +73,7 @@ describe('connecting a provider, exactly as the automation report describes', ()
 
   test('delivery reports update the message, and only with the secret', async () => {
     const mobile = number();
-    await post('/api/auth/signup/otp', { mobile });
+    await post('/api/auth/otp/send', { mobile });
     const { m } = await until('the message', () => received.find((r) => r.m.to === mobile));
     const ref = `ref-${m.id}`;
     await until('the send to be recorded', async () => (await db.message.findUnique({ where: { id: m.id } }))?.providerRef === ref);
@@ -103,8 +105,8 @@ describe('connecting a provider, exactly as the automation report describes', ()
     const dead = String(Number(flaky) + 1);
     outage.set(flaky, 1);
     outage.set(dead, 1000);
-    await post('/api/auth/signup/otp', { mobile: flaky });
-    await post('/api/auth/signup/otp', { mobile: dead });
+    await post('/api/auth/otp/send', { mobile: flaky });
+    await post('/api/auth/otp/send', { mobile: dead });
     const first = await until('the first try', () => received.find((r) => r.m.to === flaky));
     const stuck = await until('the first try', () => received.find((r) => r.m.to === dead));
     await until('the error to be noted', async () => (await db.message.findUnique({ where: { id: first.m.id } }))?.error);
@@ -117,6 +119,77 @@ describe('connecting a provider, exactly as the automation report describes', ()
     assert.equal(sent[1].m.id, sent[0].m.id, 'a retry keeps the same id, so the provider can ignore repeats');
     assert.equal((await db.message.findUnique({ where: { id: first.m.id } })).error, null);
     await until('giving up', async () => (await db.message.findUnique({ where: { id: stuck.m.id } })).status === 'failed', 5000);
+  });
+});
+
+describe('codes by SMS on a real server', () => {
+  const PORT = 4613;
+  const at = `http://localhost:${PORT}`;
+  const send = (p, body) => fetch(at + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-moipoint': '1' }, body: JSON.stringify(body) });
+  /** The same app and data with other message settings, closed again when the test ends. */
+  async function withServer(env, fn) {
+    const cwd = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../apps/api');
+    const child = spawn('node', ['dist/main.js'], { cwd, stdio: 'ignore', env: { ...process.env, DATABASE_URL: process.env.PROD_DATABASE_URL, PORT: String(PORT), DEV_TOOLS: '0', MESSAGE_PROVIDER: 'dev', PUBLIC_URL: at, MSG91_AUTHKEY: '', MSG91_OTP_TEMPLATE_ID: '', ...env } });
+    try {
+      await until('the server', () => fetch(`${at}/api/state`).then((r) => r.ok).catch(() => false), 30000);
+      await fn();
+    } finally { child.kill(); await new Promise((r) => child.once('exit', r)); }
+  }
+
+  test('with no SMS service nobody is asked to wait for a code', async () => {
+    await withServer({}, async () => {
+      assert.equal((await (await fetch(`${at}/api/state`)).json()).cfg.otp, false);
+      const before = await db.message.count();
+      assert.equal((await send('/api/auth/otp/send', { mobile: number() })).status, 503);
+      assert.equal((await send('/api/public/lead/otp', { mobile: number() })).status, 503);
+      assert.equal((await send('/api/auth/forgot/send', { email: 'ramesh.kumar@gmail.com', mobile: '9840012345' })).status, 503);
+      const g = await send('/api/public/otp/send', { eventId: 'e2', mobile: number() });
+      assert.equal(g.status, 503);
+      assert.match((await g.json()).error, /counter/);
+      assert.equal(await db.message.count(), before, 'nothing was queued');
+      assert.equal((await send('/api/auth/login', { email: 'ramesh.kumar@gmail.com', password: 'admin123' })).status, 200, 'password login still works');
+    });
+  });
+
+  test('with MSG91 connected, codes go through it in its own format', async () => {
+    const calls = [];
+    const refuse = new Set();
+    const msg91 = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://x');
+      const q = Object.fromEntries(u.searchParams);
+      calls.push({ method: req.method, path: u.pathname, key: req.headers.authkey, q });
+      res.setHeader('content-type', 'application/json');
+      // MSG91 answers some failures with status 200, so the type in the body is what counts
+      res.end(JSON.stringify(refuse.has(q.mobile) ? { type: 'error', message: 'Template ID Missing or Invalid Template' } : { type: 'success', request_id: 'req-1' }));
+    });
+    await new Promise((ok) => { msg91.listen(4615, '127.0.0.1', ok); });
+    try {
+      await withServer({ MSG91_AUTHKEY: 'test-key', MSG91_OTP_TEMPLATE_ID: 'tmpl-1', MSG91_URL: 'http://127.0.0.1:4615/api/v5/otp' }, async () => {
+        assert.equal((await (await fetch(`${at}/api/state`)).json()).cfg.otp, true);
+        const m = number();
+        const r = await send('/api/auth/otp/send', { mobile: m });
+        assert.equal(r.status, 200);
+        assert.equal((await r.json()).devCode, undefined);
+        const c = await until('the MSG91 call', () => calls.find((x) => x.q.mobile === `91${m}`));
+        assert.equal(c.method, 'POST');
+        assert.equal(c.path, '/api/v5/otp');
+        assert.equal(c.key, 'test-key');
+        assert.equal(c.q.authkey, undefined, 'the key stays out of the address');
+        assert.equal(c.q.template_id, 'tmpl-1');
+        assert.match(c.q.otp, /^\d{6}$/);
+        const v = await send('/api/auth/otp/verify', { mobile: m, code: c.q.otp });
+        assert.equal((await v.json()).needsSignup, true, 'the code that was sent is the one that works');
+        await until('the send to be recorded', async () => (await db.message.findFirst({ where: { to: m } }))?.status === 'sent');
+
+        const bad = String(Number(m) + 7);
+        refuse.add(`91${bad}`);
+        await send('/api/auth/otp/send', { mobile: bad });
+        const row = await until('the error to be noted', async () => { const x = await db.message.findFirst({ where: { to: bad } }); return x?.error ? x : null; });
+        assert.match(row.error, /MSG91: Template ID/);
+        assert.notEqual(row.status, 'sent');
+        await db.message.update({ where: { id: row.id }, data: { status: 'failed' } });
+      });
+    } finally { await new Promise((ok) => { msg91.close(ok); }); }
   });
 });
 
@@ -133,7 +206,7 @@ describe('with testing tools off', () => {
 
   test('no OTP code is ever sent back to the browser', async () => {
     const mobile = `9${String(Date.now()).slice(-9)}`;
-    const r = await post('/api/auth/signup/otp', { mobile });
+    const r = await post('/api/auth/otp/send', { mobile });
     assert.equal(r.status, 200);
     assert.equal((await r.json()).devCode, undefined);
     const g = await post('/api/public/otp/send', { eventId: 'e2', mobile });
@@ -142,16 +215,10 @@ describe('with testing tools off', () => {
     assert.equal((await l.json()).devCode, undefined);
   });
 
-  test('credits cannot be simulated, even if the setting was left on', async () => {
+  test('a plan payment cannot be simulated, even if the setting was left on', async () => {
     const login = await post('/api/auth/login', { email: 'ramesh.kumar@gmail.com', password: 'admin123' });
     const cookie = login.headers.getSetCookie()[0].split(';')[0];
-    const before = (await login.json()).state.accounts[0].wallet.credits;
-    const r = await post('/api/credits/purchase', { accountId: 'A1001', qty: 100 }, cookie);
-    assert.equal(r.status, 503);
-    const plan = await post('/api/plan/pay', { plan: 'free' }, cookie);
-    assert.equal(plan.status, 503);
-    const state = await (await fetch(`${BASE}/api/state`, { headers: { cookie } })).json();
-    assert.equal(state.state.accounts[0].wallet.credits, before);
+    assert.equal((await post('/api/plan/pay', { plan: 'free' }, cookie)).status, 503);
   });
 
   test('online Moi is refused without a real gateway', async () => {
@@ -161,7 +228,7 @@ describe('with testing tools off', () => {
 
   test('the login page shows no demo accounts, and online payment is not offered', async () => {
     const ctx = await browser.newContext({ serviceWorkers: 'block' });
-    await ctx.addInitScript(() => { try { localStorage.setItem('moipoint-state', 'Tamil Nadu'); } catch { /* blocked */ } });
+    await ctx.addInitScript(() => { try { localStorage.setItem('moipoint-state', 'Tamil Nadu'); localStorage.setItem('mp-logtab', 'pw'); } catch { /* blocked */ } });
     const p = await ctx.newPage();
     await p.goto(`${BASE}/#login`, { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('#l_user');

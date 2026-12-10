@@ -3,10 +3,9 @@ function shell(ev,tab,inner){
   const r=ev?roleIn(ev.id):me.role;
   const tabs=ev?TABS.filter(t=>can(ev.id,t[0])):[];
   const gnav=[['dashboard',me.role==='admin'?'Dashboard':'My Events','grid','#dashboard'],['functions','Our Events / Functions','gift','#functions'],...(me.role==='admin'||S.events.some(e=>e.acc===me.acc&&manages(e.id))?[['guests','Guest list','users','#guests']]:[]),['reminders','Reminders','cal','#reminders']];
-  if(canBuy())gnav.push(['credits','Message Credits','wallet','#credits']);
   if(me.role==='admin')gnav.push(['staff','Staff & Access','users','#staff'],['plan','Plan & Usage','card','#plan']);gnav.push(['audit','Activity Log','clock','#audit'],['help','Help & Support','msg','#help']);
   const unread=myNotifs().length>0;
-  const TT={functions:'Our Events / Functions',guests:'Guest list',plan:'Plan & Usage',help:'Help & Support',staff:'Staff & Access',audit:'Activity Log',reminders:'Reminders',credits:'Message Credits'};
+  const TT={functions:'Our Events / Functions',guests:'Guest list',plan:'Plan & Usage',help:'Help & Support',staff:'Staff & Access',audit:'Activity Log',reminders:'Reminders'};
   const side=`<aside class="side"><div class="side-in">${brand()}
     ${ev?`<button class="evsw" data-act="switcher"><span class="evsw-l">Working on</span><span class="evsw-n">${esc(ev.name)}</span><span class="evsw-d">${dfmt(ev.date)} · ${(EVST[evPh(ev)]||[ev.status])[0]}</span>${ic('down',18)}</button>
     <nav class="snav" aria-label="Event">${tabs.map(t=>`<button class="snav-i ${t[0]===tab?'on':''}" data-go="#ev-${ev.id}-${t[0]}">${ic(t[2])}<span>${t[1]}</span></button>`).join('')}</nav><div class="side-sep"></div>`:''}
@@ -15,7 +14,7 @@ function shell(ev,tab,inner){
   </div></aside>`;
   const top=`<header class="top"><div class="top-in"><span class="only-m top-logo">${logo()}</span>
     ${ev?`<button class="top-ev" data-act="switcher" aria-label="Switch event"><span class="top-ev-t"><span class="top-ev-n">${esc(ev.name)}</span><small class="top-ev-s"><i class="st-dot ${(EVST[evPh(ev)]||['',''])[1]}"></i><span class="only-m">${esc((EVST[evPh(ev)]||[ev.status])[0])} · </span><span>${dfmt(ev.date).replace(/ (\d{4})$/,'<span class="yr"> $1</span>')}${ev.no?`<span class="only-d"> · ${esc(ev.no)}</span>`:''}</span></small></span>${ic('down',18)}</button><span class="only-d">${pill(evPh(ev),EVST)}</span>`:`<div class="top-ev static"><span class="top-ev-n">${TT[tab]||(me.role==='admin'?'All Events':'My Events')}</span></div>`}
-    <div class="top-r"><div class="top-chips">${netChip()}${creditChip()}${langChip()}${themeChip()}</div><div class="top-me"><button class="icon-btn" data-act="notifs" aria-label="Notifications">${ic('bell')}${unread?'<i class="dot"></i>':''}</button><button class="avatar-btn" data-act="account" aria-label="Account">${me.photo?`<img src="${me.photo}" alt="">`:ini(me.name)}</button></div></div>
+    <div class="top-r"><div class="top-chips">${netChip()}${langChip()}${themeChip()}</div><div class="top-me"><button class="icon-btn" data-act="notifs" aria-label="Notifications">${ic('bell')}${unread?'<i class="dot"></i>':''}</button><button class="avatar-btn" data-act="account" aria-label="Account">${me.photo?`<img src="${me.photo}" alt="">`:ini(me.name)}</button></div></div>
   </div></header>`;
   let items;
   if(ev){const prim=(r==='collector'?['overview','receive','list','payouts','qr']:['overview','receive','list','expenses']).filter(t=>can(ev.id,t));
@@ -23,7 +22,7 @@ function shell(ev,tab,inner){
     items=prim.map(t=>[t,SH[t],TABS.find(x=>x[0]===t)[2],`#ev-${ev.id}-${t}`]);
     if(r!=='collector')items.push(['more','More','more',null]);
     if(!prim.includes(tab)&&r!=='collector')tab='more';
-  }else{items=[['dashboard','Home','home','#dashboard'],['functions','Events / Functions','gift','#functions'],...(me.role==='admin'?[['guests','Guests','users','#guests']]:[]),['reminders','Reminders','cal','#reminders']];if(canBuy())items.push(['credits','Credits','wallet','#credits']);if(items.length>4)items=items.filter(i=>i[0]!=='reminders');items.push(['account','Account','user',null])}
+  }else{items=[['dashboard','Home','home','#dashboard'],['functions','Events / Functions','gift','#functions'],...(me.role==='admin'?[['guests','Guests','users','#guests']]:[]),['reminders','Reminders','cal','#reminders']];items.push(['account','Account','user',null])}
   const bnav=`<nav class="bnav" aria-label="Quick navigation"><div class="bnav-in">${items.map(i=>`<button class="bnav-i ${i[0]===tab?'on':''}" ${i[3]?`data-go="${i[3]}"`:`data-act="${i[0]}"`}>${ic(i[2],21)}<span>${i[1]}</span></button>`).join('')}</div></nav>`;
   let fab='';
   if(ev&&tab==='list')fab=`<button class="fab" data-go="#ev-${ev.id}-receive" aria-label="Receive Moi">${ic('plus',26)}</button>`;
@@ -39,7 +38,8 @@ function evCover(ev){const g=COVERS[[...ev.name].reduce((a,c)=>a+c.charCodeAt(0)
   return `<span class="cover" style="--cv:${g}">${ev.logo?`<img class="cv-bg" src="${ev.logo}" alt=""><img class="cv-fg" src="${ev.logo}" alt="">`:autoArt(ev)}</span>`}
 /* things that need someone's attention today */
 function attention(){const items=[];
-  if(canBuy()&&crState()!=='ok')items.push({ic:'alert',tone:'bad',t:crState()==='zero'?'No message credits left':`Only ${S.wallet.credits} message credits left`,s:'WhatsApp & SMS receipts',act:'buy'});
+  if(runsEvents()&&msgState()!=='ok')items.push({ic:'alert',tone:msgState()==='zero'?'bad':'warn',t:msgState()==='zero'?'No messages left this month':`Only ${cr(msgLeft(S.wallet))} messages left this month`,s:'WhatsApp & SMS receipts',go:me.role==='admin'?'#plan':'#help'});
+  if(me.role==='admin'&&!me.__ctx&&otpOn()&&!mobSure(me))items.push({ic:'shield',tone:'info',t:'Confirm your mobile number',s:'Then you can log in with a code',go:'#profile'});
   myEvents().forEach(e=>{const ms=S.moi.filter(m=>m.event_id===e.id),p=ms.filter(m=>m.status==='pending').length,c=ms.filter(m=>m.status==='tocollect').length,t=calc(e.id),dd=daysTo(e.date);
     if(p&&manages(e.id))items.push({ic:'shield',tone:'warn',t:`${p} UPI payment${p>1?'s':''} to verify`,s:e.name,go:`#ev-${e.id}-payments`});
     if(c)items.push({ic:'cash',tone:'warn',t:`${c} cash Moi to collect`,s:e.name,go:`#ev-${e.id}-${manages(e.id)?'payments':'list'}`});

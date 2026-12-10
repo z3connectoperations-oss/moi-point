@@ -29,6 +29,12 @@ export const cfg = {
   messageProvider: process.env.MESSAGE_PROVIDER || 'dev',
   webhookUrl: process.env.MESSAGE_WEBHOOK_URL || '',
   webhookSecret: process.env.MESSAGE_WEBHOOK_SECRET || '',
+  /** Codes by SMS through MSG91. Both values come from the MSG91 account; without them this stays off. */
+  msg91: {
+    authKey: process.env.MSG91_AUTHKEY || '',
+    templateId: process.env.MSG91_OTP_TEMPLATE_ID || '',
+    url: process.env.MSG91_URL || 'https://control.msg91.com/api/v5/otp',
+  },
   /** How many proxies sit in front of this server. Stays 0 unless one really does, or callers could fake their address. */
   trustProxy: Number(process.env.TRUST_PROXY) || 0,
   paymentProvider: process.env.PAYMENT_PROVIDER || 'simulate',
@@ -47,6 +53,11 @@ export const cfg = {
     certsUrl: process.env.FIREBASE_CERTS_URL || 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com',
   },
 };
+
+export const msg91On = () => !!(cfg.msg91.authKey && cfg.msg91.templateId);
+
+/** Whether a code sent by SMS would really reach someone. With testing tools on, it shows on screen instead. */
+export const canSendCodes = () => cfg.devTools || cfg.messageProvider === 'webhook' || msg91On();
 
 /** The address printed in QR codes. On a laptop that means the Wi-Fi address, so a phone can scan it. */
 export const publicBase = () => {

@@ -39,7 +39,7 @@ function listening() {
 }
 
 async function start() {
-  if (await listening()) { console.log(`Database already running on port ${PORT}`); return; }
+  if (await listening()) { await answering(); console.log(`Database already running on port ${PORT}`); return; }
   fs.mkdirSync(path.dirname(DATA), { recursive: true });
   if (!fs.existsSync(path.join(DATA, 'PG_VERSION'))) {
     console.log('Creating the Moi Point database folder...');
@@ -51,9 +51,19 @@ async function start() {
   if (child.status !== 0 && child.status !== null) throw new Error(`pg_ctl start failed (${child.status}). See ${LOG}`);
   for (let i = 0; i < 60 && !(await listening()); i++) await new Promise((r) => setTimeout(r, 500));
   if (!(await listening())) throw new Error(`Database did not start. See ${LOG}`);
+  await answering();
   const has = run('psql', ['-h', 'localhost', '-p', String(PORT), '-U', USER, '-d', 'postgres', '-tAc', `select 1 from pg_database where datname='${DB}'`]).trim();
   if (has !== '1') run('createdb', ['-h', 'localhost', '-p', String(PORT), '-U', USER, DB]);
   console.log(`Database ready: postgresql://${USER}@localhost:${PORT}/${DB}`);
+}
+
+/** After a power cut PostgreSQL opens its port, then spends a few seconds repairing before it answers. */
+async function answering() {
+  for (let i = 0; i < 60; i++) {
+    if (spawnSync(bin('pg_isready'), ['-h', 'localhost', '-p', String(PORT)], { stdio: 'ignore', windowsHide: true }).status === 0) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`Database is not answering. See ${LOG}`);
 }
 
 function stop() {

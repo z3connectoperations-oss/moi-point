@@ -1,5 +1,6 @@
 [
  "00-core-helpers.js",
+ "00a-tamil-names.js",
  "01-state.js",
  "02-ui-basics.js",
  "03-website.js",
@@ -21,7 +22,9 @@
  "19-v46.js",
  "20-v47.js",
  "21-v48-v52.js",
+ "21a-tamil-places.js",
  "22-v54-v60.js",
+ "22a-helper-logins.js",
  "23-v61-receipts.js",
  "24-v62-invitations.js",
  "25-v63-v69.js",

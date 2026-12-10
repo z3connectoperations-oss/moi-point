@@ -143,7 +143,7 @@ function initState(){
   if(!S.moiNo2){S.events.forEach(ev=>{if(!ev.no){S.evSeq=(S.evSeq||0)+1;ev.no=evNo(S.evSeq,ev.created_at)}let n=0;S.moi.filter(m=>m.event_id===ev.id).sort((a,b)=>(a.created_at||0)-(b.created_at||0)).forEach(m=>{n++;m.code=moiNo(ev,n)});ev.moiSeq=n});S.moiNo2=1}
   if(P().pricing.validDays==null)P().pricing.validDays=365;if(P().stock==null)P().stock=50000;if(P().freeDays==null)P().freeDays=365;
   S.accounts.forEach(a=>{a.wallet=a.wallet||{credits:0,used:0,usage:{},purchases:[]};a.wallet.purchases=a.wallet.purchases||[];a.grants=a.grants||{};a.onboard=a.onboard||{};
-    if(!a.sub){const per=a.plan==='free'?'free':'year';a.sub={plan:a.plan,start:a.signup,end:addDays(a.signup,per==='free'?+P().freeDays||365:365),period:per,amount:0}}walletSync(a.wallet)});
+    if(!a.sub){const per=a.plan==='free'?'free':'year';a.sub={plan:a.plan,start:a.signup,end:addDays(a.signup,per==='free'?+P().freeDays||365:365),period:per,amount:0}}});
   if(!P().v22){const f=P().plans.free;Object.assign(f,{name:'Free',events:0,entries:0,helpers:0,credits:0,price:0,yearly:0,charge:false});Object.keys(f.feat).forEach(k=>f.feat[k]=k!=='brand');
     Object.assign(P().pricing,{perMsg:2,gst:18,incl:true});P().defaultPlan='free';
     S.accounts.forEach(a=>{if(a.plan!=='free'||!a.sub||a.sub.plan!=='free'){a.plan='free';a.sub={plan:'free',start:a.signup,end:addDays(a.signup,+P().freeDays||365),period:'free',amount:0}}});P().v22=1}
@@ -165,8 +165,13 @@ const planOf=a=>P().plans[(a&&a.plan)||'free']||P().plans.free;
 const planOfEv=ev=>planOf(accOfEv(ev)||curAcc());
 const feat=(k,ev)=>!(k==='online'&&window.MP_NO_ONLINE)&&!!planOf(ev?accOfEv(ev):curAcc()).feat[k];
 const monthKey=(d)=>(d||today()).slice(0,7);
-function grantMonthly(a){if(!a)return;const p=planOf(a),k=monthKey();if(!p.credits||a.grants[k])return;a.grants[k]=p.credits;addCredits(a,p.credits,0,`${p.name} plan · monthly credits`,'PLAN-'+k);
-  S.notifications.push({id:uid('n'),owner:a.owner,channel:'In app',to:'You',text:`${p.name} plan: ${p.credits} free message credits added for this month.`,status:'Sent',at:Date.now()})}
+/* ---------- messages are free for now: each family can send a set number a month. Only the server counts (apps/api/src/wallet.ts has the same rule) ---------- */
+const OVERLIMIT='Not sent · monthly limit reached';
+const MSGMAX=()=>{const v=P().pricing.monthLimit;return v===undefined||v===null||v===''?2000:Math.max(0,Math.round(+v)||0)};
+const msgUsed=w=>w&&w.month&&w.month.k===monthKey()?+w.month.n||0:0;
+const msgLeft=w=>MSGMAX()>0?Math.max(0,MSGMAX()-msgUsed(w)):Infinity;
+const msgState=w=>{const l=msgLeft(w||S.wallet);return l<=0?'zero':l<=MSGMAX()*.1?'low':'ok'};
+function takeMessage(w,usedBy){if(msgLeft(w)<=0)return false;w.month={k:monthKey(),n:msgUsed(w)+1};w.used=(w.used||0)+1;w.usage=w.usage||{};w.usage[usedBy]=(w.usage[usedBy]||0)+1;return true}
 /* upgrade prompt shared by every limit */
 function limitHit(title,text){openModal(`${mh(title)}<div class="md-b"><div class="note warn">${ic('alert',20)}<div><b>${esc(planOf(curAcc()).name)} plan limit</b><p>${text}</p></div></div></div><div class="md-f"><button type="button" class="btn btn-ghost" data-act="close">Not now</button><button type="button" class="btn btn-primary" data-go="#plan">See plans</button></div>`)}
 const lim=n=>+n>0?+n:Infinity;
@@ -188,17 +193,6 @@ const isExpired=A=>subState(A)==='expired';
 /* a scheduled gateway fee change takes effect on its date */
 function gwApply(){const g=P().gwPlan;if(g&&g.from<=today()){P().gwFee=g.fee;P().gwGst=g.gst;(P().gwLog=P().gwLog||[]).push({fee:g.fee,gst:g.gst,from:g.from,by:g.by});P().gwPlan=null;return true}return false}
 function setFreeDays(n){P().freeDays=n;S.accounts.forEach(A=>{if(A.sub&&A.sub.period==='free')A.sub.end=addDays(A.sub.start,n)})}
-/* ---------- message credits come in batches that expire after the validity Moi Point sets ---------- */
-function walletSync(w){if(!w)return w;w.batches=w.batches||[];
-  w.batches.forEach(b=>{if(b.paid===undefined)b.paid=!/Welcome|Free credits|by Moi Point|plan ·|test/i.test(b.kind||'')});
-  if(!w._mig){if(w.credits>0&&!w.batches.length)w.batches.push({id:uid('b'),qty:w.credits,left:w.credits,at:today(),exp:addDays(today(),+P().pricing.validDays||365),kind:'Earlier balance'});w._mig=1}
-  walletRenew(w);const t=today();w.batches.forEach(b=>{if(b.left>0&&b.exp<t){w.expired=(w.expired||0)+b.left;b.expiredN=b.left;b.left=0}});
-  w.credits=w.batches.reduce((s,b)=>s+b.left,0);return w}
-function addCredits(A,qty,amount,kind,ref,code){const w=walletSync(A.wallet);if(qty>0){w.batches.push({id:uid('b'),qty,left:qty,at:today(),exp:addDays(today(),+P().pricing.validDays||365),kind,paid:amount>0});}
-  else{let r=-qty;w.batches.slice().sort((a,b)=>a.exp.localeCompare(b.exp)).forEach(b=>{const k=Math.min(b.left,r);b.left-=k;r-=k})}
-  w.purchases.push({at:today(),qty,amount:amount||0,ref:ref||'',kind:kind||'',code:code||null,exp:qty>0?addDays(today(),+P().pricing.validDays||365):null});walletSync(w)}
-function spendCredit(w){walletSync(w);const b=w.batches.filter(x=>x.left>0).sort((a,c)=>a.exp.localeCompare(c.exp))[0];if(!b)return false;b.left--;w.credits--;w.used=(w.used||0)+1;if(b.paid)w.usedPaid=(w.usedPaid||0)+1;else w.usedFree=(w.usedFree||0)+1;w.lastUse=today();const p=P();if(p.provBal!=null)p.provBal=Math.max(0,p.provBal-1);walletRenew(w);return true}
-const nextExpiry=w=>{const b=(w.batches||[]).filter(x=>x.left>0).sort((a,c)=>a.exp.localeCompare(c.exp))[0];return b?{date:b.exp,n:b.left}:null};
 /* ---------- helper access windows: function day only, two days, custom dates or always ---------- */
 const ACCESS=[['always','All days (no limit)'],['day','Function day only'],['day2','Function day + next day'],['around','Day before to day after'],['custom','Choose dates']];
 function accessWin(a){const ac=a.access||{mode:'always'},ev=S.events.find(e=>e.id===a.event_id);if(!ev||ac.mode==='always')return null;
@@ -226,12 +220,12 @@ if(!DEV){DEV='D'+tok().slice(0,2).toUpperCase().replace(/[^A-Z0-9]/g,'7');try{lo
 const WAITING='Waiting for internet';
 function pendingMsgs(){return S.notifications.filter(n=>n.status===WAITING)}
 function flushMsgs(){let sent=0,failed=0;
-  pendingMsgs().forEach(n=>{const w=walletFor(n.eid,n.owner);w.usage=w.usage||{};if(spendCredit(w)){const k=n.eid||'rem';w.usage[k]=(w.usage[k]||0)+1;n.status='Sent';sent++}else{n.status='Not sent · no credits';failed++}
+  pendingMsgs().forEach(n=>{if(takeMessage(walletFor(n.eid,n.owner),n.eid||'rem')){n.status='Sent';sent++}else{n.status=OVERLIMIT;failed++}
     n.at=Date.now();if(n.mid){const m=S.moi.find(x=>x.id===n.mid);const r=m&&m.notified&&m.notified.find(r=>r.channel===n.channel&&r.status==='Queued');if(r)r.status=n.status}});
   return {sent,failed}}
 function syncNow(){if(!online())return toast('No internet. Your entries are safe on this phone.','bad');
   const q=S.queue.length,f=flushMsgs();S.queue=[];S.moi.forEach(m=>{delete m.pending});syncing=false;save();
-  toast(q||f.sent||f.failed?`Synced ${q} change${q===1?'':'s'}${f.sent?` · ${f.sent} message${f.sent>1?'s':''} sent`:''}${f.failed?` · ${f.failed} not sent (no credits)`:''}`:'Everything is already synced');render();
+  toast(q||f.sent||f.failed?`Synced ${q} change${q===1?'':'s'}${f.sent?` · ${f.sent} message${f.sent>1?'s':''} sent`:''}${f.failed?` · ${f.failed} not sent (monthly limit reached)`:''}`:'Everything is already synced');render();
   if($('#syncPanel'))syncPanel()}
 function autoSync(){if(!online()){render();return}if(!S.queue.length&&!pendingMsgs().length){render();return}syncing=true;render();setTimeout(syncNow,1400)}
 window.addEventListener('online',()=>{if(simOffline)return;toast('Back online. Syncing…');autoSync()});
@@ -280,15 +274,13 @@ function notify(ev,m,kind){
   const ch=ev.notify||{},res=[];[['wa','WhatsApp'],['sms','SMS']].forEach(([k,n])=>{if(ch[k]&&m.c.mobile){res.push({channel:n,status:sendMsg(n,m.c.mobile,text,ev.id)});S.notifications[S.notifications.length-1].mid=m.id}});
   m.notified=res;
 }
-/* every WhatsApp / SMS costs 1 credit (₹1); in-app is free */
+/* every WhatsApp / SMS counts towards the monthly limit; in-app does not */
 function sendMsg(channel,to,text,eid,owner){
-  const w=walletFor(eid,owner);let status;
+  let status;
   if(!to)status='No mobile';
   else if(!online()){S.notifications.push({id:uid('n'),eid:eid||null,owner:owner||null,channel,to,text,status:WAITING,at:Date.now()});return 'Queued'}
-  else if(spendCredit(w)){w.usage=w.usage||{};const k=eid||'rem';w.usage[k]=(w.usage[k]||0)+1;status='Sent'}
-  else status='Not sent · no credits';
+  else status=takeMessage(walletFor(eid,owner),eid||'rem')?'Sent':OVERLIMIT;
   S.notifications.push({id:uid('n'),eid:eid||null,owner:owner||null,channel,to:to||'—',text,status,at:Date.now()});
-  if(to)credNote(eid,owner);
   return status;
 }
 const myNotifs=()=>S.notifications.filter(n=>n.eid?roleIn(n.eid):n.owner===me.id);

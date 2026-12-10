@@ -167,7 +167,7 @@ describe('Google sign-in in the browser', () => {
   /** A phone with the real app and real page rules, where the Firebase library is a stand-in that returns our token. */
   async function phone(result) {
     const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 }, isMobile: true });
-    await ctx.addInitScript(() => { try { localStorage.setItem('mp-noob', '1'); localStorage.setItem('moipoint-state', 'Tamil Nadu'); } catch { /* blocked */ } });
+    await ctx.addInitScript(() => { try { localStorage.setItem('mp-noob', '1'); localStorage.setItem('moipoint-state', 'Tamil Nadu'); localStorage.setItem('mp-logtab', 'pw'); } catch { /* blocked */ } });
     const fb = 'https://www.gstatic.com/firebasejs/10.12.2/';
     await ctx.route(`${fb}firebase-app.js`, (r) => r.fulfill({ contentType: 'text/javascript', body: 'export const getApps=()=>[];export const getApp=()=>({});export const initializeApp=(c)=>{globalThis.__fbConfig=c;return {}};' }));
     const sign = result.code ? `throw Object.assign(new Error('x'),{code:${JSON.stringify(result.code)}})` : `return {user:{getIdToken:async()=>${JSON.stringify(result.token)}}}`;

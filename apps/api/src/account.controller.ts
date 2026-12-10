@@ -11,9 +11,8 @@ import { pageOk, StaffRole, staffRole } from './staff';
 import { StreamService } from './stream.service';
 import { SyncService } from './sync.service';
 import { addDays, fail, mobOk, normMob, today, uid } from './util';
-import { priceOf } from './wallet';
 
-/** Simulated payments exist only for testing. Left on by mistake on a real server, they would mean free credits. */
+/** Simulated payments exist only for testing. Left on by mistake on a real server, they would give plans away. */
 const paymentsOpen = () => cfg.paymentProvider === 'simulate' && cfg.devTools;
 
 const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
@@ -33,50 +32,7 @@ export class AccountController {
     private books: BookService,
   ) {}
 
-  /** Buying message credits. The price is worked out here, so a browser can't choose its own. */
-  @Post('credits/purchase')
-  @HttpCode(200)
-  async purchase(@Req() req: AuthedRequest, @Body() body: unknown) {
-    const s = req.scope;
-    const b = parse(z.object({ accountId: z.string(), qty: z.number().int().min(100).max(10000000), code: z.string().max(40).nullable().optional() }), body);
-    const manager = Object.values(s.helperOn).some((h) => h.role === 'manager' && h.accountId === b.accountId);
-    if (!s.ownerOf.includes(b.accountId) && !manager) fail('Only the owner or an Event Admin can buy credits.', 403);
-    if (!paymentsOpen()) fail('Online payment isn’t connected yet.', 503);
-
-    const out = await this.prisma.$transaction(async (tx) => {
-      const rev = await this.messages.bump(tx);
-      const doc = async (key: string) => (await tx.platformDoc.findUnique({ where: { key } }))?.data as any;
-      const pricing = (await doc('pricing')) ?? {};
-      const stock = Number((await doc('stock')) ?? 0);
-      const coupons: any[] = (await doc('coupons')) ?? [];
-      let coupon: any = null;
-      if (b.code) {
-        coupon = coupons.find((x) => x.code.toLowerCase() === String(b.code).trim().toLowerCase());
-        if (!coupon) fail('That code doesn’t exist. Check the spelling.');
-        if (!coupon.on) fail('This code is switched off.');
-        if (coupon.until && today() > coupon.until) fail(`This code expired on ${coupon.until}.`);
-        if (coupon.max && coupon.used >= coupon.max) fail('This code has been used the maximum number of times.');
-      }
-      const bonus = coupon?.type === 'bonus' ? +coupon.value : 0;
-      const pr = priceOf(b.qty, +pricing.perMsg || 0, +pricing.gst || 0, coupon?.type === 'discount' ? +coupon.value : 0);
-      if (b.qty + bonus > stock) fail(`Only ${stock} credits are available right now. Choose a smaller pack.`);
-      const ref = `MP-PAY-${Date.now().toString().slice(-6)}`;
-      const ctx = { rev, validDays: +pricing.validDays || 365, touched: new Set<string>() };
-      await this.sync.grant(tx, ctx, b.accountId, b.qty + bonus, pr.total, coupon ? `${b.qty} credits + code ${coupon.code}` : `${b.qty} credits`, ref, coupon?.code ?? null, s.user?.id);
-      await tx.platformDoc.update({ where: { key: 'stock' }, data: { data: stock - b.qty - bonus, rev } });
-      if (coupon) {
-        coupon.used = (coupon.used || 0) + 1;
-        await tx.platformDoc.update({ where: { key: 'coupons' }, data: { data: coupons, rev } });
-      }
-      await tx.payment.create({ data: { accountId: b.accountId, provider: cfg.paymentProvider, purpose: 'credits', qty: b.qty + bonus, amount: Math.round(pr.total), status: 'paid', ref, meta: { code: coupon?.code ?? null } } });
-      return { rev, total: pr.total, credits: b.qty + bonus };
-    });
-    this.stream.publish([b.accountId], Number(out.rev));
-    const a = await this.prisma.account.findUnique({ where: { id: b.accountId } });
-    return { rev: Number(out.rev), total: out.total, credits: out.credits, account: this.sync.toClient('accounts', a, s) };
-  }
-
-  /** Paying for a yearly plan. Same rule: the amount comes from stored prices, not the browser. */
+  /** Paying for a yearly plan. The amount comes from stored prices, not the browser. */
   @Post('plan/pay')
   @HttpCode(200)
   async planPay(@Req() req: AuthedRequest, @Body() body: unknown) {

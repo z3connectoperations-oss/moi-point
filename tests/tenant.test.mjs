@@ -3,7 +3,7 @@
 // by every route a device has. Their own data must come out exactly as it went in.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { BASE, Device, FUTURE, mobile, moiRecord, newCustomer, staff, uniq } from './helpers.mjs';
+import { BASE, Device, FUTURE, mobile, moiRecord, newCustomer, staff, uniq, used } from './helpers.mjs';
 
 const COLS = ['users', 'accounts', 'events', 'eventUsers', 'moi', 'expenses', 'payouts', 'guests', 'ggroups', 'reminders', 'msgLog', 'notifications', 'audit'];
 const ALL_PERMS = { list: 1, edit: 1, void: 1, exp: 1, pay: 1, verify: 1, rep: 1, out: 0 };
@@ -200,7 +200,8 @@ describe('tenants: each family is sealed off from every other', () => {
     assert.equal(r.event.id, A.first.id);
     assert.equal(r.event.bank, undefined);
     assert.equal(r.event.orgEmail, undefined);
-    assert.equal(r.account.wallet.credits, 0, 'the family’s balance stays private');
+    assert.equal(r.account.wallet.month, undefined, 'the family’s message count stays private');
+    assert.deepEqual(r.account.wallet.usage, {});
   });
 
   test('one family cannot change any record of another, by any collection', async () => {
@@ -254,11 +255,9 @@ describe('tenants: each family is sealed off from every other', () => {
     const ex = A.ids.expenses[0];
     const del = await c.push([], [{ col: 'expenses', id: ex }]);
     assert.equal(del.json.results[0].ok, false, 'a collector cannot delete expenses');
-    assert.equal((await c.post('/api/credits/purchase', { accountId: A.acc, qty: 100 })).status, 403, 'a collector cannot buy credits');
     assert.equal((await c.post(`/api/events/${A.first.id}/book`)).status, 403, 'a collector cannot send the Moi Book');
     const mgr = A.manager.d;
     assert.equal((await mgr.pushOne('events', A.first.id, { ...ev, name: 'Renamed by admin' })).ok, false, 'an Event Admin cannot edit another function');
-    assert.equal((await mgr.post('/api/credits/purchase', { accountId: B.acc, qty: 100 })).status, 403, 'nor buy for another family');
   });
 
   test('after every attack, both families’ data is exactly as it was', async () => {
@@ -266,15 +265,14 @@ describe('tenants: each family is sealed off from every other', () => {
     assert.deepEqual(await snapshot(B), beforeB);
   });
 
-  test('each family pays for its own messages only', async () => {
-    const credits = async (t) => (await t.o.get('/api/state')).json.state.accounts.find((a) => a.id === t.acc).wallet.credits;
-    const a0 = await credits(A);
-    const b0 = await credits(B);
+  test('a message counts only for the family that sent it', async () => {
+    const a0 = await used(A.o);
+    const b0 = await used(B.o);
     const n = uniq('n');
     const r = await B.o.pushOne('notifications', n, { id: n, eid: B.first.id, channel: 'WhatsApp', to: mobile(), text: 'Thanks', status: 'Sent', at: Date.now(), trigger: 'C11' });
     assert.equal(r.ok, true);
-    assert.equal(await credits(B), b0 - 1);
-    assert.equal(await credits(A), a0);
+    assert.equal(await used(B.o), b0 + 1);
+    assert.equal(await used(A.o), a0);
   });
 
   test('receipt numbers are counted per function, so families never collide', async () => {

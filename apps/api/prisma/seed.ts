@@ -65,6 +65,8 @@ async function main() {
   for (const u of S.users) {
     const data = { ...u };
     delete data.pw;
+    // the demo owners can log in with a code straight away
+    if (u.role === 'admin' && u.mobile) data.mobConfirmed = u.mobile;
     await prisma.user.create({
       data: {
         id: u.id, accountId: u.acc ?? null, email: u.email ? u.email.toLowerCase() : null, username: String(u.username || u.email).toLowerCase(), mobile: u.mobile || null,

@@ -126,7 +126,7 @@ function webVidSchedule(){clearTimeout(wvTimer);let seen='';try{seen=localStorag
   wvTimer=setTimeout(()=>{const h=location.hash.slice(1)||'home';if(h!=='home'||vid.on||document.querySelector('#modal .md')||!document.getElementById('lpVcard')){if(h==='home'&&!vid.on)return webVidSchedule();return}vidOpen('webauto')},10000)}
 
 /* ---------- helpers cannot change their own password: the owner sets it ---------- */
-const helperPwNote=u=>`<section class="card pad stack" style="gap:10px"><div class="card-h"><h3>${ic('lock',18)} Password</h3></div><div class="note info">${ic('shield',20)}<div><b>Your event owner manages your login</b><p>Your email and password were set by the event owner. To change them, ask the owner. Please do not share your login with anyone.</p></div></div></section>`;
+const helperPwNote=u=>`<section class="card pad stack" style="gap:10px"><div class="card-h"><h3>${ic('lock',18)} Password</h3></div><div class="note info">${ic('shield',20)}<div><b>Your event owner manages your login</b><p>Your login and password were set by the event owner. To change them, ask the owner. Please do not share your login with anyone.</p></div></div></section>`;
 
 /* ---------- offline UPI accounts and the bank account, each in its own small pop-up ---------- */
 function upiList(px){const el=document.getElementById(px+'upisJson');try{return el?JSON.parse(el.value||'[]'):[]}catch(e){return []}}
@@ -175,7 +175,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElement
 /* ---------- how-to video, step by step: the cursor taps, fields fill, screens change ---------- */
 const MKS=(n,html)=>`<div class="mk-scr" data-n="${n}">${html}</div>`;
 const mkIn=(id,ph,lbl)=>`<label class="mk-f">${lbl?`<span>${lbl}</span>`:''}<b class="mk-in" id="${id}" data-ph="${esc(ph||'')}"></b></label>`;
-const mkSide=on=>`<aside class="mk-side"><span class="mk-logo">${mpMark()}<b>Moi Point</b></span>${['Home','Our Events / Functions','Guest list','Reminders','Message credits','Staff & Access'].map((l,i)=>`<span class="mk-nav ${i===on?'on':''}" id="nav${i}">${l}</span>`).join('')}</aside>`;
+const mkSide=on=>`<aside class="mk-side"><span class="mk-logo">${mpMark()}<b>Moi Point</b></span>${['Home','Our Events / Functions','Guest list','Reminders','Plan & Usage','Staff & Access'].map((l,i)=>`<span class="mk-nav ${i===on?'on':''}" id="nav${i}">${l}</span>`).join('')}</aside>`;
 const mkEvCard=(n,d,s,c)=>`<div class="mk-ev"><i style="background:${c}">${wic(typeIc(n),18)}</i><b>${n}</b><small>${d}</small><span class="mk-chip ${s[1]}">${s[0]}</span></div>`;
 const mkToast=(id,t)=>`<div class="mk-toast" id="${id}">${ic('check',16)}${t}</div>`;
 const mkRow=(a,b,c,d,cls,id)=>`<div class="mk-tr ${cls||''}" ${id?`id="${id}"`:''}><span>${a}</span><span>${b}</span><span>${c}</span><b>${d}</b></div>`;
@@ -211,7 +211,7 @@ const VSC2=[
  {k:'nav',d:8,dev:'win',html:mkSide(0)+`<div class="mk-main">${MKS(0,`<div class="mk-head"><div><small>Find your way</small><h4 id="n-h">Home</h4></div></div><div class="mk-navhelp"><p id="n-p">Totals for all your functions, things that need attention and this video.</p></div>`)}</div>`,
   steps:[[.6,'tap','#nav1'],[.7,'navto',1],[2.2,'tap','#nav2'],[2.3,'navto',2],[3.8,'tap','#nav3'],[3.9,'navto',3],[5.4,'tap','#nav4'],[5.5,'navto',4],[6.8,'tap','#nav0'],[6.9,'navto',0]]},
  {k:'end',d:7}];
-const NAVHELP=[['Home','Totals for all your functions, things that need attention and this video.'],['Our Events / Functions','Live now, upcoming with a countdown, completed and all done. Tap one to go inside.'],['Guest list','One record per mobile. Invite guests and send thank-you messages.'],['Reminders','Functions you attend to return Moi. Calendar invite and a ringing alarm.'],['Message credits','WhatsApp and SMS receipts use credits. Valid till date shown.']];
+const NAVHELP=[['Home','Totals for all your functions, things that need attention and this video.'],['Our Events / Functions','Live now, upcoming with a countdown, completed and all done. Tap one to go inside.'],['Guest list','One record per mobile. Invite guests and send thank-you messages.'],['Reminders','Functions you attend to return Moi. Calendar invite and a ringing alarm.'],['Plan & Usage','Everything is free. See how many WhatsApp and SMS messages went out this month.']];
 const VSTART=[];{let t=0;VSC2.forEach((s,i)=>{VSTART[i]=t;t+=s.d})}
 const VTOT=()=>VSC2.reduce((a,s)=>a+s.d,0);
 const vIdx=t=>{let i=0;while(i<VSC2.length-1&&t>=VSTART[i+1])i++;return i};
@@ -291,7 +291,7 @@ Object.assign(TA,{
 'Showing only':'காட்டுவது மட்டும்','Clear all':'எல்லாவற்றையும் நீக்கு','Event / Function report':'நிகழ்வு / விழா அறிக்கை','Print / Save PDF':'அச்சிடு / PDF சேமி','Download CSV':'CSV பதிவிறக்கு','Share summary':'சுருக்கத்தைப் பகிர்',
 'Moi received':'பெற்ற மொய்','Spent':'செலவானது','Balance in hand':'கையிருப்பு','Gold, silver & gifts':'தங்கம், வெள்ளி & பரிசுகள்','Money in and out':'வந்தது, போனது','How Moi came in':'மொய் எப்படி வந்தது','Top 10 contributors':'அதிகம் செய்த 10 பேர்','By relationship':'உறவு வாரியாக','Expenses by category':'வகை வாரியாகச் செலவுகள்','Collected by':'பெற்றவர்','Offline UPI':'நேரடி UPI','Online':'ஆன்லைன்','Cash at the counter now':'இப்போது கவுண்டரில் உள்ள ரொக்கம்',
 'Moi in, money out and balance on one page. Print, save as PDF or share.':'வந்த மொய், போன பணம், இருப்பு — ஒரே பக்கத்தில். அச்சிடலாம், PDF ஆகச் சேமிக்கலாம், பகிரலாம்.','Open report':'அறிக்கையைத் திற','Event report':'நிகழ்வு அறிக்கை',
-'Your event owner manages your login':'உங்கள் உள்நுழைவை நிகழ்வு உரிமையாளர் நிர்வகிக்கிறார்','Your email and password were set by the event owner. To change them, ask the owner. Please do not share your login with anyone.':'உங்கள் மின்னஞ்சலும் கடவுச்சொல்லும் நிகழ்வு உரிமையாளரால் அமைக்கப்பட்டவை. மாற்ற வேண்டுமெனில் அவரிடம் கேளுங்கள். உங்கள் உள்நுழைவை யாருடனும் பகிர வேண்டாம்.',
+'Your event owner manages your login':'உங்கள் உள்நுழைவை நிகழ்வு உரிமையாளர் நிர்வகிக்கிறார்','Your login and password were set by the event owner. To change them, ask the owner. Please do not share your login with anyone.':'உங்கள் பயனர் ஐடியும் கடவுச்சொல்லும் நிகழ்வு உரிமையாளரால் அமைக்கப்பட்டவை. மாற்ற வேண்டுமெனில் அவரிடம் கேளுங்கள். உங்கள் உள்நுழைவை யாருடனும் பகிர வேண்டாம்.',
 'Add a UPI account':'UPI கணக்கைச் சேர்','Add bank account':'வங்கிக் கணக்கைச் சேர்','Change bank account':'வங்கிக் கணக்கை மாற்று','Bank account for online Moi':'ஆன்லைன் மொய்க்கான வங்கிக் கணக்கு','Save bank account':'வங்கிக் கணக்கைச் சேமி','Save UPI account':'UPI கணக்கைச் சேமி','Use this account now':'இந்தக் கணக்கை இப்போது பயன்படுத்து',
 'Not added yet. Online Moi starts once you add it.':'இன்னும் சேர்க்கவில்லை. சேர்த்ததும் ஆன்லைன் மொய் தொடங்கும்.','Account holder name':'கணக்கு வைத்திருப்பவர் பெயர்','Account number':'கணக்கு எண்','Type the number again':'எண்ணை மீண்டும் டைப் செய்யுங்கள்','IFSC code':'IFSC குறியீடு',
 'Switch event / function':'நிகழ்வு / விழாவை மாற்று','Edit':'திருத்து','Create Event / Function':'நிகழ்வு / விழா உருவாக்கு','Receipt check':'ரசீது சரிபார்ப்பு','Why is there a QR on the receipt?':'ரசீதில் QR ஏன்?',

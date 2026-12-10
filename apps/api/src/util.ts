@@ -48,6 +48,8 @@ export const normMob = (v: unknown) => {
   return d.slice(0, 10);
 };
 export const mobOk = (m: unknown) => /^[6-9]\d{9}$/.test(String(m ?? ''));
+/** A helper's user ID: the family's customer number and a short name, such as a1001/raj. */
+export const LOGIN_ID = /^a\d+\/[a-z0-9][a-z0-9._-]{1,19}$/;
 export const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(e);
 export const pwOk = (p: string) => p.length >= 8 && /[A-Za-z]/.test(p) && /\d/.test(p);
 export const PW_RULE = 'Use 8 or more characters with letters and numbers';
