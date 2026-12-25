@@ -48,7 +48,7 @@ const VXL=[
  ['bn','বাংলা','bn-IN','98840 12345, রমেশ, মাদুরাই থেকে, বন্ধু, 5001 টাকা, ক্যাশ','নাম … থেকে … সম্পর্ক … টাকা … ক্যাশ / ইউপিআই','কমা'],
  ['pa','ਪੰਜਾਬੀ','pa-IN','98840 12345, ਰਮੇਸ਼, ਮਦੁਰੈ ਤੋਂ, ਦੋਸਤ, 5001 ਰੁਪਏ, ਕੈਸ਼','ਨਾਮ … ਤੋਂ … ਰਿਸ਼ਤਾ … ਰੁਪਏ … ਕੈਸ਼ / ਯੂਪੀਆਈ','ਕੌਮਾ'],
  ['or','ଓଡ଼ିଆ','or-IN','98840 12345, ରମେଶ, ମଦୁରାଇ ରୁ, ସାଙ୍ଗ, 5001 ଟଙ୍କା, କ୍ୟାଶ','ନାମ … ରୁ … ସମ୍ପର୍କ … ଟଙ୍କା … କ୍ୟାଶ / ୟୁପିଆଇ','କମା']];
-const vx={lg:(()=>{try{return localStorage.getItem('moipoint-vxlg')||''}catch(_){return ''}})(),rec:null,target:'all',px:'m',text:'',fin:'',timer:null,wd:null,heard:false,state:''};
+const vx={lg:(()=>{try{return localStorage.getItem('moipoint-vxlg')||''}catch(_){return ''}})(),rec:null,target:'all',px:'m',text:'',fin:'',timer:null,wd:null,iv:null,restartT:null,finishT:null,heard:false,started:false,audio:false,stopping:false,err:'',state:'',done:[],retries:0,until:0};
 const vxLang=()=>VXL.some(l=>l[0]===vx.lg)?vx.lg:(VXL.some(l=>l[0]===UIL)?UIL:'ta');
 const vxL=()=>VXL.find(l=>l[0]===vxLang());
 const IND=/[\u0900-\u0DFF]/;
@@ -115,29 +115,67 @@ const VX_PLACEK='ஊர்|place|from|town|village|गांव|गाँव|श
 const VX_WORKK='வேலை|பணி|designation|work(?:s| as)?|job|काम|पेशा|व्यवसाय|ఉద్యోగం|ജോലി|ಕೆಲಸ|नोकरी|કામ|কাজ|ਕੰਮ|କାମ';
 const VX_RELK='உறவு|relation|रिश्ता|नाते|బంధం|ബന്ധം|ಸಂಬಂಧ|સંબંધ|সম্পর্ক|ਰਿਸ਼ਤਾ|ସମ୍ପର୍କ';
 const VX_AMTK='amount|தொகை|மொய்|राशि|रकम|మొత్తం|തുക|ಮೊತ್ತ|रक्कम|રકમ|পরিমাণ|ਰਕਮ|ରାଶି';
+/* spoken English numbers → digits: “five thousand one” → 5001, “nine eight eight four…” → 98840… */
+const EN_NUM={zero:0,oh:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+function enNums(s){const ws=String(s).split(/\s+/);let out=[],acc=null,seq=0;
+  const flush=()=>{if(acc!=null){out.push(String(acc));acc=null}seq=0};
+  const isSingle=w=>EN_NUM[w]!=null&&EN_NUM[w]<10;
+  for(let i=0;i<ws.length;i++){const w=ws[i],b=w.toLowerCase().replace(/[,.]$/,''),tail=w.slice(b.length);
+    if(isSingle(b)&&(seq||((ws[i+1]||'').toLowerCase().replace(/[,.]$/,'') in EN_NUM&&EN_NUM[(ws[i+1]||'').toLowerCase().replace(/[,.]$/,'')]<10))){if(acc!=null&&!seq)flush();out.push(String(EN_NUM[b])+tail);seq=1;continue}
+    if(EN_NUM[b]!=null){if(seq){out.push(String(EN_NUM[b])+tail);continue}acc=(acc||0)+EN_NUM[b];if(tail){flush()}continue}
+    if(b==='hundred'&&(acc!=null||i>0)){acc=(acc||1)*100;if(tail)flush();continue}
+    if((b==='thousand'||b==='thousands')&&(acc!=null||i>0)){acc=(acc||1)*1000;if(tail)flush();continue}
+    if((b==='lakh'||b==='lakhs')&&(acc!=null||i>0)){acc=(acc||1)*100000;if(tail)flush();continue}
+    if(b==='and'&&acc!=null&&EN_NUM[(ws[i+1]||'').toLowerCase()]!=null)continue;
+    flush();out.push(w)}
+  flush();return out.join(' ')}
+const VX_ADDRK='address|முகவரி|पता|చిరునామా|വിലാസം|ವಿಳಾಸ|पत्ता|સરનામું|ঠিকানা|ਪਤਾ|ଠିକଣା';
+/* strict field sanitizers: words-only vs numbers-only vs address (both) */
+const vxLettersOnly=s=>String(vxDigits(s||'')).replace(/\d+/g,' ').replace(/[,;:!?/\\|@#$%^&*_+=~`<>()\[\]{}"']+/g,' ').replace(/\s*\.+\s*/g,'. ').replace(/^\.+|\.+$/g,'').replace(/\s{2,}/g,' ').trim();
+const vxMobCheck=raw=>{const d=String(vxNum(enNums(taNums(vxDigits(raw||''))))).replace(/\D/g,'');
+  if(!d)return {v:'',warn:'No mobile number heard. Say a 10-digit mobile number.'};
+  if(d.length!==10)return {v:'',warn:`Mobile number must be exactly 10 digits (you said ${d.length} digits).`};
+  if(!mobOk(d))return {v:'',warn:MOBERR};
+  return {v:d,warn:''}};
+const vxIsNameId=id=>/(?:^|_)(?:name|alt|person|to|org|holder|payee)$/i.test(id)||/^(ga_name|rm_person|po_to|x_vendor|u_name|e_name|m_name|p_name|bk_name)$/.test(id);
+const vxIsAddrId=id=>/addr|address/i.test(id);
+const vxIsPlaceId=id=>/place|city|town/i.test(id);
+const vxIsDesId=id=>/(?:^|_)des$|designation|work/i.test(id);
 /* one sentence → fields */
-function vxParse(raw){let s=' '+vxNum(taNums(vxNum(vxClean(vxDigits(String(raw)))).replace(/(?<!\d)[,;।]|[,;](?!\d)|\.(?!\d)/g,' , ')))+' ';const r={};const take=re=>{const m=s.match(re);if(m){s=s.replace(m[0],' , ');return m}return null};
-  const KS=[VX_NAMEK,VX_PLACEK,VX_WORKK,VX_RELK,VX_AMTK].join('|'),stop=`(?=\\s,|\\s(?:${KS})(?:\\s|$)|$)`;
-  let m=take(/(?:mobile|number|phone|மொபைல்|நம்பர்|போன்|मोबाइल|नंबर)?\s*((?:\d[\s-]*){10,12})(?=\D)/i);if(m){let d=m[1].replace(/\D/g,'');if(d.length>10)d=d.replace(/^(91|0)/,'').slice(0,10);if(/^[6-9]\d{9}$/.test(d))r.mobile=d;else s+=' '+m[1]}
+function vxParse(raw){let s=' '+vxNum(enNums(taNums(vxNum(vxClean(vxDigits(String(raw)))).replace(/(?<!\d)[,;।]|[,;](?!\d)|\.(?!\d)/g,' , '))))+' ';const r={};const take=re=>{const m=s.match(re);if(m){s=s.replace(m[0],' , ');return m}return null};
+  const KS=[VX_NAMEK,VX_PLACEK,VX_WORKK,VX_RELK,VX_AMTK,VX_ADDRK].join('|'),stop=`(?=\\s,|\\s(?:${KS})(?:\\s|$)|$)`;
+  /* mobile: strictly 10 digits starting with 6-9; reject 11+ or <10 instead of truncating */
+  let m=take(/(?:mobile|number|phone|மொபைல்|நம்பர்|போன்|मोबाइल|नंबर)\s*((?:\d[\s-]*){7,15})(?=\D)/i)||take(/((?:\d[\s-]*){10,15})(?=\D)/i);
+  if(m){const d=m[1].replace(/\D/g,'');if(d.length===10&&/^[6-9]\d{9}$/.test(d))r.mobile=d;else r.mobileWarn=d.length!==10?`Mobile number must be exactly 10 digits (you said ${d.length} digits).`:MOBERR}
+  /* address: explicitly allows BOTH numbers and words (door no., street, pincode) */
+  m=take(new RegExp(`(?:${VX_ADDRK})\\s+(.+?)${stop}`,'i'));if(m)r.addr=m[1].replace(/\s*,\s*$/,'').replace(/\s{2,}/g,' ').trim();
   m=take(new RegExp(`(?:₹\\s*(\\d[\\d,]*))|(\\d[\\d,]*)\\s*(?:${VX_RS})`,'i'))||take(new RegExp(`(?:${VX_AMTK})\\s*(\\d[\\d,]*)`,'i'));if(m)r.amount=+(m[1]||m[2]).replace(/,/g,'');
-  if(!r.amount){const n=s.match(/\b(\d{2,7})\b/);if(n){r.amount=+n[1];s=s.replace(n[0],' , ')}}
   for(const [re,k] of VX_MODE)if(re.test(s)){r.mode=k;s=s.replace(new RegExp('\\S*(?:'+re.source+')\\S*','i'),' , ');break}
   m=take(new RegExp(`(?:${VX_RELK})\\s+(\\S+(?:\\s\\S+)?)`,'i'));for(const [re,k] of VX_REL)if(re.test(m?m[1]:s)){r.rel=k;if(!m)s=s.replace(new RegExp('\\S*(?:'+re.source+')\\S*','i'),' , ');break}
   m=take(new RegExp(`(?:${VX_WORKK})\\s+([^,\\d]+?)${stop}`,'i'));if(m)r.des=m[1].trim();
   m=take(new RegExp(`(?:${VX_PLACEK})\\s+([^,\\d]+?)${stop}`,'i'))||take(/([^\s,\d]+?)(?:யிலிருந்து|விலிருந்து|லிருந்து|ல\s?இருந்து|ல்\s?இருந்து|லேருந்து)(?=\s)/)||take(new RegExp(`([^\\s,\\d]+)\\s*(?:${VX_FROM})(?=\\s)`))||take(/([^\s,\d]+?)(?:ಯಿಂದ|ನಿಂದ|ಇಂದ|થી|ରୁ|യിൽ നിന്ന്)(?=\s)/);
   if(m)r.place=m[1].trim().replace(/த்தி$/,'ம்').replace(/(யி|வி|ில்|ல்)$/,'');
-  m=take(new RegExp(`(?:${VX_NAMEK})\\s+([^,\\d]+?)${stop}`,'i'));
-  if(m)r.name=m[1].trim();else{const seg=s.split(',').map(x=>x.trim()).filter(x=>x&&!/^(and|மற்றும்|அவர்|அவங்க|கொடுத்தார்|கொடுத்தாங்க|மொய்|gave|moi|of|rupees|ने|और|दिया|दिए)$/i.test(x));if(seg[0])r.name=seg[0].split(/\s+/).slice(0,3).join(' ');if(!r.place&&seg[1]&&!/\d/.test(seg[1]))r.place=seg[1].split(/\s+/).slice(0,2).join(' ');
+  m=take(new RegExp(`(?:${VX_NAMEK})\\s+([^,]+?)${stop}`,'i'));
+  if(m)r.name=m[1].trim();
+  if(!r.amount){const n=s.match(/\b(\d{2,7})\b/);if(n){r.amount=+n[1];s=s.replace(n[0],' , ')}}
+  if(!r.name){const seg=s.split(',').map(x=>x.trim()).filter(x=>x&&!/^(and|மற்றும்|அவர்|அவங்க|கொடுத்தார்|கொடுத்தாங்க|மொய்|gave|moi|of|rupees|ने|और|दिया|दिए)$/i.test(x));if(seg[0])r.name=seg[0].split(/\s+/).slice(0,3).join(' ');if(!r.place&&seg[1]&&!/\d/.test(seg[1]))r.place=seg[1].split(/\s+/).slice(0,2).join(' ');
     if(!r.place&&r.name&&r.name.includes(' ')){const ws=r.name.split(' '),lw=ws[ws.length-1],ln=vxNorm(VX_PL[lw]||(IND.test(lw)?any2en(lw):lw));let known=[];try{known=acSource('place')}catch(_){known=PLACES0}if(ln.length>=4&&known.some(p=>vxNorm(p)===ln||vxNorm(p).startsWith(ln.slice(0,5)))){r.place=lw;r.name=ws.slice(0,-1).join(' ')}}}
-  ['name','place','des'].forEach(k=>{if(r[k])r[k]=r[k].replace(/\s*(அவர்கள்|அவர்|கொடுத்தார்|கொடுத்தாங்க|gave|has given|ने|दिया)\s*$/i,'').trim();if(!r[k])delete r[k]});return r}
+  ['name','place','des'].forEach(k=>{if(r[k]){const rawV=r[k].replace(/\s*(அவர்கள்|அவர்|கொடுத்தார்|கொடுத்தாங்க|gave|has given|ने|दिया)\s*$/i,'').trim();const hadD=/\d/.test(rawV);r[k]=vxLettersOnly(rawV);if(hadD&&k==='name')r.nameWarn='Numbers were removed — name takes letters only.'}if(!r[k])delete r[k]});
+  if(r.addr){r.addr=r.addr.replace(/\s*,\s*/g,', ').replace(/\s{2,}/g,' ').trim();if(!r.addr)delete r.addr}
+  return r}
 /* the parsed result as form values: English spelling + the spoken script for the receipt */
-function vxFields(r){const o={mobile:r.mobile||'',amount:r.amount||'',mode:r.mode||'',rel:r.rel||'',name:'',native:'',place:'',des:''};
-  if(r.name){if(IND.test(r.name)){o.native=r.name.trim();o.name=tCase(any2en(r.name))}else o.name=tCase(r.name)}
-  if(r.place)o.place=vxPlace(r.place);if(r.des)o.des=IND.test(r.des)?tCase(any2en(r.des)):tCase(r.des);return o}
+function vxFields(r){const o={mobile:r.mobile||'',mobileWarn:r.mobileWarn||'',nameWarn:r.nameWarn||'',amount:r.amount||'',mode:r.mode||'',rel:r.rel||'',name:'',native:'',place:'',des:'',addr:''};
+  if(r.name){const cn=vxLettersOnly(r.name);if(cn){if(IND.test(cn)){o.native=cn;o.name=tCase(any2en(cn))}else o.name=tCase(cn)}}
+  if(r.place){const cp=vxLettersOnly(r.place);if(cp)o.place=vxPlace(cp)}
+  if(r.des){const cd=vxLettersOnly(r.des);if(cd)o.des=IND.test(cd)?tCase(any2en(cd)):tCase(cd)}
+  if(r.addr)o.addr=vxDigits(r.addr).replace(/\s{2,}/g,' ').trim();
+  return o}
 function vxSet(id,v){const el=document.getElementById(id);if(!el||v==null||v==='')return false;el.value=v;el.classList.remove('invalid');el.classList.add('vx-flash');setTimeout(()=>el.classList.remove('vx-flash'),1400);el.dispatchEvent(new Event('input',{bubbles:true}));return true}
-function vxApply(px,o){if(o.mobile)vxSet(px+'_mobile',normMob(o.mobile));
+function vxApply(px,o){if(o.mobile)vxSet(px+'_mobile',o.mobile);
   if(o.name){vxSet(px+'_name',o.name);const al=px==='m'&&document.getElementById('m_alt');if(al){if(o.native&&IND.test(o.native)&&al.dataset.lg===vxLang()){al.value=o.native;al.dataset.touched='1'}else if(!al.dataset.touched)al.value=translit(o.name,al.dataset.lg)}}
   if(o.place)vxSet(px+'_place',o.place);if(o.des)vxSet(px+'_des',o.des);if(o.rel)vxSet(px+'_rel',o.rel);
+  if(o.addr){const el=document.getElementById(px+'_addr');if(el){const det=el.closest('details');if(det)det.open=true;vxSet(px+'_addr',o.addr)}}
+  if(o.grams||o.qty||o.est||o.item){if(o.grams)vxSet(px+'_grams',+o.grams);if(o.qty)vxSet(px+'_qty',Math.max(1,Math.round(+o.qty)));if(o.est)vxSet(px+'_est',+o.est);if(o.item)vxSet(px+'_item',o.item);updSum(px)}
   if(o.amount){const fl=flows[px==='p'?'public':'staff'];if(px==='m'&&fl&&fl.kind&&fl.kind!=='cash'){const b=document.querySelector('[data-act="kind"][data-k="cash"]');if(b)b.click()}if(vxSet(px+'_amount',+o.amount))updSum(px)}
   if(o.mode){const b=document.querySelector(`[data-act="mode"][data-px="${px}"][data-mode="${o.mode}"]`);if(b&&!b.disabled)b.click()}
   document.querySelectorAll('.ac-list').forEach(b=>{b.hidden=true})}
@@ -145,9 +183,10 @@ const vxLangSel=(id,cls)=>`<label class="vx-lsel ${cls||''}"><span class="sr-onl
 function vxBar(px){const L=vxL();return `<div class="vx-bar" id="vx-${px}"><button type="button" class="vx-big" data-act="vxGo" data-px="${px}" data-t="all"><span class="vx-mic">${ic('mic',22)}</span><span><b>Speak the entry</b><small>Say name, place, amount and how they paid</small></span></button>
   <div class="vx-side">${vxLangSel('vx_lg_'+px)}<small class="vx-eg" data-noi18n>“${esc(L[3])}”</small></div></div>`}
 /* small mic buttons on single fields */
-const VX_FIELDS=['mobile','name','place','des','amount'];
+const VX_FIELDS=['mobile','name','place','des','addr','amount','grams','item','qty','est'];
+const VX_FLBL={mobile:'mobile number',name:'name',place:'place',des:'designation',addr:'address',amount:'amount',grams:'weight (grams)',item:'item description',qty:'quantity',est:'estimated value'};
 function vxDecorate(){['m','p'].forEach(px=>{if(!document.getElementById(px+'_name'))return;VX_FIELDS.forEach(k=>{const el=document.getElementById(px+'_'+k);if(!el||el.dataset.vx)return;el.dataset.vx=1;
-  const host=el.closest('.mob-in,.amount-in')||el;const b=document.createElement('button');b.type='button';b.className='vx-f';b.dataset.act='vxGo';b.dataset.px=px;b.dataset.t=k;b.setAttribute('aria-label','Speak '+({mobile:'mobile number',name:'name',place:'place',des:'designation',amount:'amount'})[k]);b.innerHTML=ic('mic',18);
+  const host=el.closest('.mob-in,.amount-in')||el;const b=document.createElement('button');b.type='button';b.className='vx-f'+(el.tagName==='TEXTAREA'?' vx-fta':'');b.dataset.act='vxGo';b.dataset.px=px;b.dataset.t=k;b.setAttribute('aria-label','Speak '+VX_FLBL[k]);b.innerHTML=ic('mic',18);
   const wrap=document.createElement('span');wrap.className='vx-wrap';host.parentNode.insertBefore(wrap,host);wrap.appendChild(host);wrap.appendChild(b)})});
   /* the guest's own QR page gets the same "speak the entry" bar */
   const pf=document.querySelector('form[data-form="pub"]');if(pf&&!pf.querySelector('.vx-bar')){const h=pf.querySelector('h2');const d=document.createElement('div');d.innerHTML=vxBar('p');const bar=d.firstElementChild;if(h)h.after(bar);else pf.prepend(bar);if(UIL!=='en'&&typeof l10n==='function')l10n(bar)}
@@ -195,55 +234,92 @@ function vxgStep(){const F=vxg.fields[vxg.i];if(!F)return vxgReview();vx.state='
     <div class="vx-acts"><button type="button" class="btn btn-ghost btn-sm" data-act="vxgBack" ${vxg.i?'':'disabled'}>${ic('back',16)}Back</button><button type="button" class="btn btn-ghost btn-sm" data-act="vxgSkip">Skip</button><button type="button" class="btn btn-ghost btn-sm" data-act="vxgReview">${ic('edit',16)}Review</button><button type="button" class="btn btn-primary btn-sm" data-act="vxgNext">${vxg.i===n-1?'Finish':'Next'} ${ic('arrow',16)}</button></div></div>`);
   vxEngine(t=>{vx.text=t;const p=document.getElementById('vxTxt');if(p)p.textContent=t||'…'})}
 function vxgCur(F){if(F.kind==='tpick'){const h=F.el.querySelector('input[type=hidden]');return h?tfmt(h.value):''}if(F.kind==='select'){const o=F.el.options[F.el.selectedIndex];return o?o.textContent.trim():''}return F.el.value||''}
+function vxErrMsg(code,heard){
+  if(code==='insecure')return 'Voice typing needs https or localhost. Open Moi Point on https:// or http://localhost:4600, or type the entry.';
+  if(code==='not-allowed'||code==='service-not-allowed')return 'The microphone is blocked here. Allow the microphone for this site in the browser settings and try again, or type the entry.';
+  if(code==='audio-capture')return 'No microphone was found or it is being used by another app. Check your microphone and try again, or type the entry.';
+  if(code==='network')return 'Voice typing needs the internet, and the browser’s speech service could not be reached. Check your connection and try again, or type the entry.';
+  if(code==='language-not-supported')return 'This browser can’t do voice typing in this language yet. Pick another language above, or type the entry.';
+  if(code==='aborted')return 'Voice typing was stopped before it finished. Tap Try again to speak, or type the entry.';
+  return heard?'Nothing clear was heard. Speak close to the microphone and try again.':'The microphone did not start. Open Moi Point in Chrome or Edge and allow microphone access, or type the entry.';
+}
+function vxIsInsecure(){return typeof window!=='undefined'&&window.isSecureContext===false&&!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname||'')}
+function vxStatus(msg){const p=document.getElementById('vxTxt');if(p&&!vx.text)p.innerHTML=`<span class="muted">${esc(UIL==='ta'&&TA[msg]?TA[msg]:msg)}</span>`}
 /* the listening engine shared by the field-by-field mode: restarts after every pause, no time limit */
-function vxEngine(onText){const SR=VX_SR();vxStopEngine();if(!SR){vxErr('This browser has no voice typing. Use Chrome or Edge on Android or a computer. On iPhone, type the entry here; the keyboard’s mic key works too.');return}
-  const done=[];vx.heard=false;vx.err='';const t0=Date.now();
-  const run=()=>{let rec;try{rec=new SR()}catch(e){return vxErr('Voice typing could not start on this browser. Type the entry instead.')}vx.rec=rec;rec.lang=vxL()[2];rec.interimResults=true;rec.continuous=true;let fin=[],mid='';
+function vxEngine(onText){
+  const SR=VX_SR();vxStopEngine();
+  if(vxIsInsecure()){vx.err='insecure';return vxgFail()}
+  if(!SR){vxErr('This browser has no voice typing. Use Chrome or Edge on Android or a computer. On iPhone, type the entry here; the keyboard’s mic key works too.');return}
+  const done=[];vx.heard=false;vx.started=false;vx.audio=false;vx.stopping=false;vx.err='';vx.retries=0;
+  const run=()=>{
+    if(vx.state!=='on'||vx.stopping)return;
+    let rec;try{rec=new SR()}catch(e){return vxErr('Voice typing could not start on this browser. Type the entry instead.')}
+    vx.rec=rec;rec.lang=vxL()[2];rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;let fin=[],mid='',localErr='';
     const show=()=>{const all=[...done];fin.forEach(x=>vxMerge(all,x));onText(vxClean((all.join(' ')+' '+mid).replace(/\s+/g,' ')))};
-    rec.onaudiostart=()=>{vx.heard=true;const o=document.getElementById('vxOrb');if(o)o.classList.add('live')};
-    rec.onresult=e=>{fin=[];mid='';for(let i=0;i<e.results.length;i++){const tr=e.results[i][0].transcript;if(e.results[i].isFinal)vxMerge(fin,tr);else mid+=tr+' '}vx.heard=true;show()};
-    rec.onerror=e=>{vx.err=e.error};
-    rec.onend=()=>{if(vx.rec!==rec)return;fin.forEach(x=>vxMerge(done,x));if(mid.trim())vxMerge(done,mid);fin=[];mid='';
-      if(['not-allowed','service-not-allowed','language-not-supported','audio-capture'].includes(vx.err)||(!vx.heard&&Date.now()-t0>7000)){vx.rec=null;return vxgFail()}
-      vx.err='';setTimeout(()=>{if(vx.rec!==rec)return;try{rec.start()}catch(_){run()}},150)};
-    try{rec.start()}catch(e){vx.rec=null;vxgFail()}};
-  vxMic(()=>{if(vx.state==='on')run()});vx.wd=setTimeout(()=>{if(vx.rec&&!vx.heard){const r=vx.rec;vx.rec=null;r.onend=null;try{r.abort()}catch(_){}vxgFail()}},7000)}
-function vxStopEngine(){clearTimeout(vx.wd);const r=vx.rec;vx.rec=null;if(r){r.onresult=r.onerror=r.onend=null;try{r.stop()}catch(_){}}}
-function vxgFail(){if(vxg.fields.length&&vx.state==='on'){const msg=vx.err==='not-allowed'||vx.err==='service-not-allowed'?'The microphone is blocked here. Allow the microphone for this site in the browser settings and try again, or type the entry.':'The microphone did not start. On some phones voice typing is blocked inside apps or previews. Open Moi Point in Chrome, or type the entry.';
+    rec.onstart=()=>{if(vx.rec!==rec)return;vx.started=true;clearTimeout(vx.wd);vxStatus('Listening… speak now');vx.wd=setTimeout(()=>{if(vx.rec===rec&&!vx.heard&&!vx.text)vxStatus('Still listening… speak close to the microphone')},4000)};
+    rec.onaudiostart=()=>{if(vx.rec!==rec)return;vx.audio=true;const o=document.getElementById('vxOrb');if(o)o.classList.add('live')};
+    rec.onspeechstart=()=>{if(vx.rec!==rec)return;vx.heard=true;clearTimeout(vx.wd)};
+    rec.onresult=e=>{if(vx.rec!==rec)return;fin=[];mid='';for(let i=0;i<e.results.length;i++){const tr=e.results[i][0].transcript;if(e.results[i].isFinal)vxMerge(fin,tr);else mid+=tr+' '}vx.heard=true;clearTimeout(vx.wd);show()};
+    rec.onerror=e=>{localErr=e&&e.error||'';vx.err=localErr};
+    rec.onend=()=>{if(vx.rec!==rec)return;fin.forEach(x=>vxMerge(done,x));if(mid.trim())vxMerge(done,mid);fin=[];mid='';clearTimeout(vx.wd);
+      if(vx.stopping){vx.rec=null;return}
+      const fatal=['not-allowed','service-not-allowed','language-not-supported','audio-capture','network'].includes(localErr);
+      if(fatal){vx.rec=null;return vxgFail()}
+      if(localErr==='aborted'&&!vx.heard){vx.retries++;if(vx.retries>1){vx.rec=null;return vxgFail()}}
+      else if(localErr==='no-speech'&&!vx.heard){vx.retries++;if(vx.retries>10){vx.rec=null;return vxgFail()}}
+      else vx.retries=0;
+      vx.err='';vx.restartT=setTimeout(()=>{if(vx.rec!==rec||vx.state!=='on'||vx.stopping)return;vx.rec=null;run()},180)};
+    vx.wd=setTimeout(()=>{if(vx.rec===rec&&!vx.started)vxStatus('Allow microphone access if prompted…')},1800);
+    try{rec.start()}catch(e){vx.rec=null;vx.err=e&&e.name==='NotAllowedError'?'not-allowed':'';vxgFail()}};
+  run()}
+function vxStopEngine(){clearTimeout(vx.wd);clearTimeout(vx.restartT);clearTimeout(vx.finishT);vx.stopping=true;const r=vx.rec;vx.rec=null;if(r){r.onstart=r.onaudiostart=r.onspeechstart=r.onresult=r.onerror=r.onend=null;try{r.stop()}catch(_){}}}
+function vxgFail(){if(vxg.fields.length&&vx.state==='on'){const msg=vxErrMsg(vx.err,vx.heard);
   vx.state='err';vxPaint(`<div class="vx-card" role="dialog" aria-modal="true"><button type="button" class="icon-btn icon-sm vx-x" data-act="vxCancel" aria-label="Close">${ic('x',18)}</button><div class="vx-orb err">${ic('alert',30)}</div><b class="vx-ttl">Voice typing didn’t work</b><p class="vx-msg">${esc(msg)}</p>
     <div class="vx-acts"><button type="button" class="btn btn-ghost btn-sm" data-act="vxCancel">Close</button><button type="button" class="btn btn-ghost btn-sm" data-act="vxgReview">${ic('edit',16)}Type instead</button><button type="button" class="btn btn-primary btn-sm" data-act="vxgRetry">${ic('refresh',16)}Try again</button></div></div>`)}}
 function vxgSave(){if(vx.state==='on')vxg.vals[vxg.i]=(vx.text||vxg.vals[vxg.i]||'').replace(/[,.]\s*$/,'').trim()}
-/* turn what was said into the value each kind of field wants */
-function vxgConv(F,raw){raw=String(raw||'').trim();if(!raw)return '';const k=F.kind;
-  if(k==='tel'){let d=vxNum(taNums(vxDigits(raw))).replace(/\D/g,'');if(d.length>10)d=d.replace(/^(91|0)/,'');return d.slice(0,10)}
-  if(k==='number'){const m=vxNum(taNums(vxNum(vxDigits(raw)))).replace(/,/g,'').match(/\d+(?:\.\d+)?/);return m?m[0]:''}
-  if(k==='date')return vxDate(raw);if(k==='time'||k==='tpick')return vxTime(raw);
-  if(k==='email')return raw.toLowerCase().replace(/\s+at\s+|\s*@\s*/g,'@').replace(/\s+dot\s+/g,'.').replace(/\s+/g,'');
+/* turn what was said into the value each kind of field wants (with strict per-field constraints) */
+function vxgConvW(F,raw){raw=String(raw||'').trim();if(!raw)return {v:'',warn:''};const k=F.kind,id=(F.el.id||'').toLowerCase();
+  if(k==='tel'){const mc=vxMobCheck(raw);return {v:mc.v,warn:mc.warn}}
+  if(k==='number'){const m=vxNum(enNums(taNums(vxNum(vxDigits(raw))))).replace(/,/g,'').match(/\d+(?:\.\d+)?/);return m?{v:m[0],warn:''}:{v:'',warn:'Enter numbers only.'}}
+  if(k==='date')return {v:vxDate(raw),warn:''};if(k==='time'||k==='tpick')return {v:vxTime(raw),warn:''};
+  if(k==='email')return {v:raw.toLowerCase().replace(/\s+at\s+|\s*@\s*/g,'@').replace(/\s+dot\s+/g,'.').replace(/\s+/g,''),warn:''};
   if(k==='select'){const opts=[...F.el.options].filter(o=>o.value!==''),n=s=>vxNorm(IND.test(s)?any2en(s):s);const r=n(raw),rl=raw.toLowerCase();
     let hit=opts.find(o=>o.textContent.trim().toLowerCase()===rl||o.value.toLowerCase()===rl)||opts.find(o=>{const t=o.textContent.trim().toLowerCase();return t.includes(rl)||rl.includes(t)})||opts.find(o=>{const t=n(o.textContent);return t&&r&&(t.startsWith(r.slice(0,4))||r.includes(t))});
     if(!hit){for(const [re,v] of VX_REL)if(re.test(raw)){hit=opts.find(o=>o.value===v);break}}
-    if(!hit){for(const [re,kw] of VX_SYN)if(re.test(raw)){hit=opts.find(o=>(o.value+' '+o.textContent).toLowerCase().includes(kw));if(hit)break}}return hit?hit.value:''}
-  const id=(F.el.id||'').toLowerCase();if(/place|city/.test(id))return vxPlace(raw);
-  if(IND.test(raw)&&/^(ga_name|rm_person|po_to|x_vendor|u_name|e_name|m_name|p_name)$|_org$|holder|payee|bk_name|upn\d/.test(id))return tCase(any2en(raw));return raw}
-function vxgReview(){vxgSave();vxStopEngine();vx.state='review';const rows=vxg.fields.map((F,i)=>{const v=vxg.vals[i]?vxgConv(F,vxg.vals[i]):'',cur=F.kind==='tpick'?(F.el.querySelector('input[type=hidden]')||{}).value||'':F.kind==='select'?F.el.value:F.el.value,val=v||cur,id='vxg_'+i;
+    if(!hit){for(const [re,kw] of VX_SYN)if(re.test(raw)){hit=opts.find(o=>(o.value+' '+o.textContent).toLowerCase().includes(kw));if(hit)break}}return {v:hit?hit.value:'',warn:''}}
+  /* address explicitly keeps BOTH numbers and words */
+  if(vxIsAddrId(id))return {v:vxDigits(raw).replace(/\s{2,}/g,' ').trim(),warn:''};
+  /* place / city / designation / name: letters only, strip numbers */
+  if(vxIsPlaceId(id)){const hadD=/\d/.test(vxDigits(raw)),c=vxLettersOnly(raw);return {v:c?vxPlace(c):'',warn:hadD?'Numbers were removed — place takes letters only.':''}}
+  if(vxIsDesId(id)){const hadD=/\d/.test(vxDigits(raw)),c=vxLettersOnly(raw);return {v:c?(IND.test(c)?tCase(any2en(c)):tCase(c)):'',warn:hadD?'Numbers were removed — designation takes letters only.':''}}
+  if(vxIsNameId(id)){const hadD=/\d/.test(vxDigits(raw)),c=vxLettersOnly(raw);return {v:c?(IND.test(c)?tCase(any2en(c)):tCase(c)):'',warn:hadD?'Numbers were removed — name takes letters only.':''}}
+  return {v:raw,warn:''}}
+const vxgConv=(F,raw)=>vxgConvW(F,raw).v;
+function vxgReview(){vxgSave();vxStopEngine();vx.state='review';const rows=vxg.fields.map((F,i)=>{const cw=vxg.vals[i]?vxgConvW(F,vxg.vals[i]):{v:'',warn:''},v=cw.v,cur=F.kind==='tpick'?(F.el.querySelector('input[type=hidden]')||{}).value||'':F.el.value,val=v||cur,id='vxg_'+i;
     const said=vxg.vals[i]?`<small class="vxg-said" data-noi18n>“${esc(vxg.vals[i])}”</small>`:'';
-    if(F.kind==='select')return `<label class="field" for="${id}"><span data-noi18n>${esc(F.label)}</span><select id="${id}">${[...F.el.options].map(o=>`<option value="${esc(o.value)}" ${o.value===val?'selected':''}>${esc(o.textContent.trim())}</option>`).join('')}</select>${said}</label>`;
-    if(F.kind==='tel')return `<label class="field vx-full" for="${id}"><span data-noi18n>${esc(F.label)}</span>${mobIn(id,val,'inputmode="numeric" maxlength="10"')}${said}</label>`;
+    const warn=cw.warn?`<small class="vx-warn">${esc(cw.warn)}</small>`:'';
+    if(F.kind==='select')return `<label class="field" for="${id}"><span data-noi18n>${esc(F.label)}</span><select id="${id}">${[...F.el.options].map(o=>`<option value="${esc(o.value)}" ${o.value===val?'selected':''}>${esc(o.textContent.trim())}</option>`).join('')}</select>${said}${warn}</label>`;
+    if(F.kind==='tel')return `<label class="field vx-full" for="${id}"><span data-noi18n>${esc(F.label)}</span>${mobIn(id,val,'inputmode="numeric" maxlength="10"')}${said}${warn}</label>`;
     const type=F.kind==='date'?'date':F.kind==='time'||F.kind==='tpick'?'time':F.kind==='number'?'number':'text',full=F.kind==='text'&&F.el.tagName==='TEXTAREA';
-    return `<label class="field ${full?'vx-full':''}" for="${id}"><span data-noi18n>${esc(F.label)}</span>${full?`<textarea id="${id}" rows="2">${esc(val)}</textarea>`:`<input id="${id}" type="${type}" value="${esc(val)}" ${type==='number'?'inputmode="decimal"':''}>`}${said}</label>`}).join('');
+    return `<label class="field ${full?'vx-full':''}" for="${id}"><span data-noi18n>${esc(F.label)}</span>${full?`<textarea id="${id}" rows="2">${esc(val)}</textarea>`:`<input id="${id}" type="${type}" value="${esc(val)}" ${type==='number'?'inputmode="decimal"':''}>`}${said}${warn}</label>`}).join('');
   vxPaint(`<form class="vx-card vx-rev" data-form="vxgFill" role="dialog" aria-modal="true" aria-label="Check and fill" novalidate><button type="button" class="icon-btn icon-sm vx-x" data-act="vxCancel" aria-label="Close">${ic('x',18)}</button>
     <div class="vx-rh"><span class="vx-orb sm ok">${ic('check',18)}</span><div><b class="vx-ttl">Check and fill</b><small class="muted">Correct anything here, then fill the form.</small></div></div>
     <div class="vx-grid">${rows}</div>
     <div class="vx-acts"><button type="button" class="btn btn-ghost btn-sm" data-act="vxCancel">Cancel</button><button type="button" class="btn btn-ghost btn-sm" data-act="vxgRetry">${ic('mic',16)}Speak again</button><button class="btn btn-primary btn-sm">${ic('check',16)}Fill the form</button></div></form>`)}
-function vxgFill(){const f=vxg.form;vxg.fields.forEach((F,i)=>{const el=document.getElementById('vxg_'+i);if(!el)return;let v=el.value;if(F.kind==='tel')v=normMob(v);
+function vxgFill(){const f=vxg.form;
+  for(let i=0;i<vxg.fields.length;i++){const F=vxg.fields[i],el=document.getElementById('vxg_'+i);if(!el)continue;const v=el.value.trim(),id=(F.el.id||'').toLowerCase();
+    if(F.kind==='tel'&&v){const d=v.replace(/\D/g,'');if(d.length!==10||!mobOk(d))return bad(el.form,'vxg_'+i,d.length!==10?`Mobile number must be exactly 10 digits (got ${d.length} digits).`:MOBERR)}
+    if(F.kind==='text'&&v&&!vxIsAddrId(id)&&(vxIsNameId(id)||vxIsPlaceId(id)||vxIsDesId(id))&&/\d/.test(v))return bad(el.form,'vxg_'+i,'Use letters only — numbers are not allowed here.');
+    if(F.kind==='number'&&v&&!(+v>0))return bad(el.form,'vxg_'+i,'Enter a valid positive number.')}
+  vxg.fields.forEach((F,i)=>{const el=document.getElementById('vxg_'+i);if(!el)return;let v=el.value;if(F.kind==='tel')v=v?v.replace(/\D/g,''):'';
   if(F.kind==='tpick'){if(!v)return;const [H,M]=v.split(':').map(Number),w=F.el;const hs=w.querySelector('[data-tph]'),ms=w.querySelector('[data-tpm]');hs.value=String((H%12)||12);ms.value=String(M);w.querySelectorAll('.ampm button').forEach(b=>{const on=b.dataset.v===(H>=12?'PM':'AM');b.classList.toggle('on',on);b.setAttribute('aria-checked',on)});tpSync(w);return}
   if(F.el.value===v)return;F.el.value=v;F.el.classList.remove('invalid');F.el.classList.add('vx-flash');setTimeout(()=>F.el.classList.remove('vx-flash'),1400);F.el.dispatchEvent(new Event('input',{bubbles:true}));F.el.dispatchEvent(new Event('change',{bubbles:true}))});
   vxClose();document.querySelectorAll('.ac-list').forEach(b=>{b.hidden=true});toast('Filled in. Check and save.','good')}
 
 /* the sheet: listening → check and edit → fill the form */
 function vxSheet(){let s=document.getElementById('vxSheet');if(!s){s=document.createElement('div');s.id='vxSheet';s.className='vx-sheet';s.hidden=true;document.body.appendChild(s)}return s}
-const VX_T={all:'Speak the whole entry',mobile:'Say the mobile number',name:'Say the name',place:'Say the place',des:'Say the designation',amount:'Say the amount'};
-const VX_EG={mobile:'98840 12345',amount:'5001',name:'',place:'',des:''};
+const VX_T={all:'Speak the whole entry',mobile:'Say the 10-digit mobile number',name:'Say the name (letters only)',place:'Say the place (letters only)',des:'Say the designation (letters only)',addr:'Say the address (numbers & words)',amount:'Say the amount',grams:'Say the weight in grams',item:'Describe the gift or item',qty:'Say the quantity',est:'Say the estimated value'};
+const VX_EG={mobile:'98840 12345',amount:'5001',name:'',place:'',des:'',addr:'12, Gandhi Street, Chennai 600017',grams:'8',item:'22K gold ring',qty:'1',est:'50000'};
 function vxPaint(html){const s=vxSheet();s.hidden=false;s.innerHTML=html;document.body.classList.add('vx-open');if(UIL!=='en'&&typeof l10n==='function')l10n(s)}
 function vxListen(){const L=vxL(),t=vx.target;vx.state='on';
   vxPaint(`<div class="vx-card" role="dialog" aria-modal="true" aria-label="${esc(VX_T[t])}"><button type="button" class="icon-btn icon-sm vx-x" data-act="vxCancel" aria-label="Close">${ic('x',18)}</button>
@@ -256,13 +332,19 @@ function vxErr(msg){vx.state='err';vxPaint(`<div class="vx-card" role="dialog" a
   <div class="vx-orb err">${ic('alert',30)}</div><b class="vx-ttl">Voice typing didn’t work</b><p class="vx-msg">${esc(msg)}</p>
   <div class="vx-acts"><button type="button" class="btn btn-ghost btn-sm" data-act="vxCancel">Close</button><button type="button" class="btn btn-ghost btn-sm" data-act="vxType">${ic('edit',16)}Type instead</button>${VX_SR()?`<button type="button" class="btn btn-primary btn-sm" data-act="vxGo" data-px="${vx.px}" data-t="${vx.target}">${ic('refresh',16)}Try again</button>`:''}</div></div>`)}
 function vxReview(said){vx.state='review';const t=vx.target,o=t==='all'?vxFields(vxParse(said)):vxOne(t,said),al=document.getElementById('m_alt'),evM=(()=>{const fl=flows[vx.px==='p'?'public':'staff'],ev=fl&&S.events.find(e=>e.id===fl.eid);return ev?(vx.px==='p'?qrModes(ev):evModes(ev)):['cash','upi']})();
-  const f=(k,l,v,a='')=>`<label class="field" for="vxr_${k}"><span>${l}</span><input id="vxr_${k}" value="${esc(v)}" ${a}></label>`;
-  const mob=`<label class="field vx-full" for="vxr_mobile"><span>Mobile number</span>${mobIn('vxr_mobile',o.mobile||'','inputmode="numeric" maxlength="10" placeholder="10-digit mobile"')}</label><div class="vx-full vx-found" id="vxr_found"></div>`;
-  const rows=t==='all'?`${mob}${f('name','Name',o.name,'autocomplete="off"')}
+  const wn=msg=>msg?`<small class="vx-warn">${esc(msg)}</small>`:'';
+  const f=(k,l,v,a='',w='')=>`<label class="field" for="vxr_${k}"><span>${l}</span><input id="vxr_${k}" value="${esc(v)}" ${a}>${wn(w)}</label>`;
+  const ta=(k,l,v,a='',w='')=>`<label class="field vx-full" for="vxr_${k}"><span>${l}</span><textarea id="vxr_${k}" rows="2" ${a}>${esc(v)}</textarea>${wn(w)}</label>`;
+  const mob=`<label class="field vx-full" for="vxr_mobile"><span>Mobile number (10 digits)</span>${mobIn('vxr_mobile',o.mobile||'','inputmode="numeric" maxlength="10" placeholder="10-digit mobile"')}${wn(o.mobileWarn)}</label><div class="vx-full vx-found" id="vxr_found"></div>`;
+  const rows=t==='all'?`${mob}${f('name','Name',o.name,'autocomplete="off"',o.nameWarn)}
       ${vx.px==='m'&&(o.native||al)?f('native','Name on receipt',o.native||'','autocomplete="off" lang="'+vxLang()+'"'):''}${f('place','Place',o.place,'autocomplete="off"')}
       <label class="field" for="vxr_rel"><span>Relationship</span><select id="vxr_rel"><option value="">—</option>${RELS.map(x=>`<option value="${esc(x)}" ${o.rel===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>${f('des','Designation',o.des,'autocomplete="off"')}
+      ${o.addr?ta('addr','Address (numbers & words)',o.addr,'autocomplete="off"'):''}
       ${f('amount','Amount (₹)',o.amount,'inputmode="numeric"')}<label class="field" for="vxr_mode"><span>Payment mode</span><select id="vxr_mode"><option value="">—</option>${evM.map(k=>`<option value="${k}" ${o.mode===k?'selected':''}>${esc(MODE[k]||k)}</option>`).join('')}</select></label>`
-    :t==='mobile'?mob:f(t,{name:'Name',place:'Place',des:'Designation',amount:'Amount (₹)'}[t],o[t]||'',t==='mobile'||t==='amount'?'inputmode="numeric"':'autocomplete="off"')+(t==='name'&&vx.px==='m'&&(o.native||al)?f('native','Name on receipt',o.native||'','autocomplete="off"'):'');
+    :t==='mobile'?mob
+    :t==='addr'?ta('addr','Address (numbers & words)',o.addr||'','autocomplete="off" placeholder="Door no., street, city, pincode"',o.addrWarn)
+    :t==='item'?ta('item','Item description',o.item||'','autocomplete="off" placeholder="e.g. 22K gold ring, mixie"',o.itemWarn)
+    :f(t,{name:'Name',place:'Place',des:'Designation',amount:'Amount (₹)',grams:'Weight (grams)',qty:'Quantity',est:'Estimated value (₹)'}[t],o[t]||'',/amount|grams|qty|est/.test(t)?'inputmode="decimal"':'autocomplete="off"',o[t+'Warn']||'')+(t==='name'&&vx.px==='m'&&(o.native||al)?f('native','Name on receipt',o.native||'','autocomplete="off"'):'');
   vxPaint(`<form class="vx-card vx-rev" data-form="vxFill" role="dialog" aria-modal="true" aria-label="Check and fill" novalidate><button type="button" class="icon-btn icon-sm vx-x" data-act="vxCancel" aria-label="Close">${ic('x',18)}</button>
     <div class="vx-rh"><span class="vx-orb sm ok">${ic('check',18)}</span><div><b class="vx-ttl">Check and fill</b><small class="muted">Correct anything here, then fill the form.</small></div></div>
     <label class="field vx-heard-f" for="vxr_said"><span>What we heard</span><textarea id="vxr_said" rows="2" placeholder="Type the entry here, e.g. ${esc(vxL()[3])}">${esc(said)}</textarea></label>
@@ -280,43 +362,60 @@ function vxLookupR(auto){const i=document.getElementById('vxr_mobile'),box=docum
   vx.found=g;const al=document.getElementById('m_alt'),lg=al&&al.dataset.lg,native=g.alt&&lg&&g.alt[lg]||'';
   if(auto!==false){[['name',g.name],['place',g.place],['des',g.des],['native',native]].forEach(([k,v])=>{const el=document.getElementById('vxr_'+k);if(el&&v&&!el.value.trim())el.value=v});if(g.rel){const r=document.getElementById('vxr_rel');if(r&&!r.value)r.value=g.rel}}
   box.innerHTML=`<div class="found">${ic('check',16)}<div><b>${esc(g.name)}</b>${g.place?' · '+esc(g.place):''}${g.rel?' · '+esc(g.rel):''}<br><small>${g.own?'Already in your guest list':'Found on Moi Point'}${g.n?` · gave Moi at ${g.n} function${g.n>1?'s':''}`:''}. Empty boxes are filled from it.</small><div style="margin-top:6px"><button type="button" class="btn btn-ghost btn-sm" data-act="vxUseFound">${ic('refresh',14)}Use all their saved details</button></div></div></div>`}
-function vxOne(t,said){said=vxClean(said).replace(/,\s*$/,'');const s=vxNum(taNums(vxNum(vxDigits(said)))),o={};
-  if(t==='mobile'){let d=s.replace(/\D/g,'');if(d.length>10)d=d.replace(/^(91|0)/,'');o.mobile=d.slice(0,10)}
-  else if(t==='amount')o.amount=+((s.match(/\d[\d,]*/)||[''])[0].replace(/,/g,''))||'';
-  else if(t==='place')o.place=vxPlace(said.trim());
-  else if(t==='name'){if(IND.test(said)){o.native=said.trim();o.name=tCase(any2en(said))}else o.name=tCase(said)}
-  else o[t]=IND.test(said)?tCase(any2en(said)):tCase(said);return o}
-function vxClose(){clearTimeout(vx.timer);clearTimeout(vx.wd);clearInterval(vx.iv);const r=vx.rec;vx.rec=null;if(r){r.onresult=r.onerror=r.onend=null;try{r.abort()}catch(_){}}vx.state='';const s=vxSheet();s.hidden=true;s.innerHTML='';document.body.classList.remove('vx-open')}
-function vxFinish(){const r=vx.rec;clearTimeout(vx.timer);clearTimeout(vx.wd);clearInterval(vx.iv);vx.rec=null;if(r){r.onresult=r.onerror=r.onend=null;try{r.stop()}catch(_){}}const said=(vx.text||'').trim();
-  if(said)return vxReview(said);vxErr(vx.err==='not-allowed'||vx.err==='service-not-allowed'?'The microphone is blocked here. Allow the microphone for this site in the browser settings and try again, or type the entry.':vx.err==='network'?'Voice typing needs the internet. Check the connection and try again, or type the entry.':vx.err==='language-not-supported'?'This phone can’t do voice typing in this language yet. Pick another language, or type the entry.':vx.heard?'Nothing clear was heard. Speak close to the phone and try again.':'The microphone did not start. On some phones voice typing is blocked inside apps or previews. Open Moi Point in Chrome, or type the entry.')}
+function vxOne(t,said){said=vxClean(said).replace(/,\s*$/,'');const s=vxNum(enNums(taNums(vxNum(vxDigits(said))))),o={};
+  if(t==='mobile'){const mc=vxMobCheck(said);o.mobile=mc.v;if(mc.warn)o.mobileWarn=mc.warn}
+  else if(t==='amount'){const m=s.replace(/,/g,'').match(/\d+/);o.amount=m&&+m[0]>0?+m[0]:'';if(!o.amount)o.amountWarn='Amount must be a positive number.'}
+  else if(t==='grams'){const m=s.replace(/,/g,'').match(/\d+(?:\.\d+)?/);o.grams=m&&+m[0]>0?+m[0]:'';if(!o.grams)o.gramsWarn='Weight must be a positive number.'}
+  else if(t==='qty'){const m=s.replace(/,/g,'').match(/\d+/);o.qty=m&&+m[0]>=1?Math.round(+m[0]):'';if(!o.qty)o.qtyWarn='Quantity must be a whole number (1 or more).'}
+  else if(t==='est'){const m=s.replace(/,/g,'').match(/\d+/);o.est=m&&+m[0]>0?+m[0]:'';if(!o.est)o.estWarn='Estimated value must be a positive number.'}
+  else if(t==='addr'){o.addr=vxDigits(said).replace(/\s*,\s*/g,', ').replace(/\s{2,}/g,' ').trim()}
+  else if(t==='item'){o.item=vxDigits(said).replace(/\s{2,}/g,' ').trim()}
+  else if(t==='place'){const hadD=/\d/.test(vxDigits(said)),c=vxLettersOnly(said);o.place=c?vxPlace(c):'';if(hadD)o.placeWarn='Numbers were removed — place takes letters only.'}
+  else if(t==='name'){const hadD=/\d/.test(vxDigits(said)),c=vxLettersOnly(said);o.name='';if(c){if(IND.test(c)){o.native=c;o.name=tCase(any2en(c))}else o.name=tCase(c)}if(hadD)o.nameWarn='Numbers were removed — name takes letters only.'}
+  else if(t==='des'){const hadD=/\d/.test(vxDigits(said)),c=vxLettersOnly(said);o.des='';if(c)o.des=IND.test(c)?tCase(any2en(c)):tCase(c);if(hadD)o.desWarn='Numbers were removed — designation takes letters only.'}
+  else o[t]=IND.test(said)?tCase(any2en(said)):tCase(said);
+  return o}
+function vxClose(){clearTimeout(vx.timer);clearTimeout(vx.wd);clearTimeout(vx.restartT);clearTimeout(vx.finishT);clearInterval(vx.iv);vx.stopping=true;const r=vx.rec;vx.rec=null;if(r){r.onstart=r.onaudiostart=r.onspeechstart=r.onresult=r.onerror=r.onend=null;try{r.abort()}catch(_){}}vx.state='';const s=vxSheet();s.hidden=true;s.innerHTML='';document.body.classList.remove('vx-open')}
+function _vxShowResult(){clearTimeout(vx.timer);clearTimeout(vx.wd);clearTimeout(vx.restartT);clearTimeout(vx.finishT);clearInterval(vx.iv);const r=vx.rec;vx.rec=null;if(r){r.onstart=r.onaudiostart=r.onspeechstart=r.onresult=r.onerror=r.onend=null}
+  const said=(vx.text||'').trim();if(said)return vxReview(said);vxErr(vxErrMsg(vx.err,vx.heard))}
+function vxFinish(now){
+  clearTimeout(vx.timer);clearTimeout(vx.wd);clearTimeout(vx.restartT);clearInterval(vx.iv);
+  const r=vx.rec;if(!r||now){if(r){r.onstart=r.onaudiostart=r.onspeechstart=r.onresult=r.onerror=r.onend=null;try{r.stop()}catch(_){}}return _vxShowResult()}
+  if(vx.stopping)return;vx.stopping=true;vxStatus('Finishing…');
+  vx.finishT=setTimeout(()=>{if(vx.state==='on')_vxShowResult()},450);
+  try{r.stop()}catch(_){_vxShowResult()}}
 /* keeps listening for up to a minute: pauses don't stop it; Done (or the minute running out) does */
 const VX_MAX=60;
-/* ask for the microphone once; after “Allow” the browser remembers it, so listening restarts don't ask again */
-let vxMicOk=(()=>{try{return localStorage.getItem('moipoint-mic')==='1'}catch(_){return false}})();
-function vxMic(go){const md=navigator.mediaDevices;if(vxMicOk||!md||!md.getUserMedia)return go();
-  const ask=()=>md.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());vxMicOk=true;try{localStorage.setItem('moipoint-mic','1')}catch(_){}go()}).catch(()=>go());
-  if(navigator.permissions&&navigator.permissions.query)navigator.permissions.query({name:'microphone'}).then(p=>{if(p.state==='granted'){vxMicOk=true;go()}else ask()}).catch(ask);else ask()}
 function vxMerge(parts,t){t=t.trim();if(!t)return;const l=parts[parts.length-1];if(l!=null&&(t.startsWith(l)||l===t)){parts[parts.length-1]=t;return}if(l!=null&&l.startsWith(t))return;parts.push(t)}
-function vxTick(){const left=Math.max(0,Math.ceil((vx.until-Date.now())/1000)),el=document.getElementById('vxLeft'),bar=document.getElementById('vxBar');if(el)el.textContent=`0:${String(left).padStart(2,'0')}`;if(bar)bar.style.width=(left/VX_MAX*100)+'%';if(left<=0)vxFinish()}
-function vxStart(px,target){vxClose();vx.px=px;vx.target=target;vx.text='';vx.err='';vx.heard=false;vx.done=[];vx.until=Date.now()+VX_MAX*1000;const SR=VX_SR();
+function vxTick(){const left=Math.max(0,Math.ceil((vx.until-Date.now())/1000)),el=document.getElementById('vxLeft'),bar=document.getElementById('vxBar');if(el)el.textContent=`0:${String(left).padStart(2,'0')}`;if(bar)bar.style.width=(left/VX_MAX*100)+'%';if(left<=0)vxFinish(true)}
+function vxStart(px,target){vxClose();vx.px=px;vx.target=target;vx.text='';vx.err='';vx.heard=false;vx.started=false;vx.audio=false;vx.stopping=false;vx.retries=0;vx.done=[];vx.until=Date.now()+VX_MAX*1000;const SR=VX_SR();
+  if(vxIsInsecure())return vxErr(vxErrMsg('insecure',false));
   if(!SR)return vxErr('This browser has no voice typing. Use Chrome or Edge on Android or a computer. On iPhone, type the entry here; the keyboard’s mic key works too.');
   vxListen();
   const live=()=>{const p=document.getElementById('vxTxt');if(p)p.textContent=vx.text||'…'};
-  const run=first=>{let rec;try{rec=new SR()}catch(e){return vxErr('Voice typing could not start on this browser. Type the entry instead.')}
-    vx.rec=rec;rec.lang=vxL()[2];rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;let fin=[],mid='';
+  const run=()=>{
+    if(vx.state!=='on'||vx.stopping)return;
+    let rec;try{rec=new SR()}catch(e){return vxErr('Voice typing could not start on this browser. Type the entry instead.')}
+    vx.rec=rec;rec.lang=vxL()[2];rec.interimResults=true;rec.continuous=true;rec.maxAlternatives=1;let fin=[],mid='',localErr='';
     const show=()=>{const all=[...vx.done];fin.forEach(x=>vxMerge(all,x));vx.text=vxClean((all.join(' ')+' '+mid).replace(/\s+/g,' '));live()};
-    rec.onaudiostart=()=>{vx.heard=true;clearTimeout(vx.wd);const o=document.getElementById('vxOrb');if(o)o.classList.add('live')};
-    rec.onspeechstart=()=>{vx.heard=true};
-    rec.onresult=e=>{fin=[];mid='';for(let i=0;i<e.results.length;i++){const tr=e.results[i][0].transcript;if(e.results[i].isFinal)vxMerge(fin,tr);else mid+=tr+' '}vx.heard=true;clearTimeout(vx.wd);show()};
-    rec.onerror=e=>{vx.err=e.error};
-    rec.onend=()=>{if(vx.rec!==rec)return;fin.forEach(x=>vxMerge(vx.done,x));if(mid.trim())vxMerge(vx.done,mid);fin=[];mid='';
-      const fatal=['not-allowed','service-not-allowed','language-not-supported','audio-capture'].includes(vx.err);
-      if(fatal||Date.now()>=vx.until||(!vx.heard&&!vx.text&&Date.now()-vx.until+VX_MAX*1000>7000))return vxFinish();
-      vx.err='';setTimeout(()=>{if(vx.rec!==rec)return;try{rec.start()}catch(_){run(false)}},150)};
-    try{rec.start()}catch(e){vx.rec=null;return vxErr('Voice typing could not start: '+e.message)}};
-  vxMic(()=>{if(vx.state==='on')run(true)});
-  vx.wd=setTimeout(()=>{if(vx.rec&&!vx.heard&&!vx.text)vxFinish()},7000);
-  clearInterval(vx.iv);vx.iv=setInterval(()=>{if(!vx.rec||vx.state!=='on'){clearInterval(vx.iv);return}vxTick()},500)}
+    rec.onstart=()=>{if(vx.rec!==rec)return;vx.started=true;clearTimeout(vx.wd);vxStatus('Listening… speak now');vx.wd=setTimeout(()=>{if(vx.rec===rec&&!vx.heard&&!vx.text)vxStatus('Still listening… speak close to the microphone')},4500)};
+    rec.onaudiostart=()=>{if(vx.rec!==rec)return;vx.audio=true;const o=document.getElementById('vxOrb');if(o)o.classList.add('live')};
+    rec.onspeechstart=()=>{if(vx.rec!==rec)return;vx.heard=true;clearTimeout(vx.wd)};
+    rec.onresult=e=>{if(vx.rec!==rec)return;fin=[];mid='';for(let i=0;i<e.results.length;i++){const tr=e.results[i][0].transcript;if(e.results[i].isFinal)vxMerge(fin,tr);else mid+=tr+' '}vx.heard=true;clearTimeout(vx.wd);show()};
+    rec.onerror=e=>{localErr=e&&e.error||'';vx.err=localErr};
+    rec.onend=()=>{if(vx.rec!==rec)return;fin.forEach(x=>vxMerge(vx.done,x));if(mid.trim())vxMerge(vx.done,mid);fin=[];mid='';clearTimeout(vx.wd);
+      if(vx.done.length)vx.text=vxClean(vx.done.join(' '));
+      if(vx.stopping)return _vxShowResult();
+      const fatal=['not-allowed','service-not-allowed','language-not-supported','audio-capture','network'].includes(localErr);
+      if(fatal||Date.now()>=vx.until)return _vxShowResult();
+      if(localErr==='aborted'&&!vx.heard){vx.retries++;if(vx.retries>1)return _vxShowResult()}
+      else if(localErr==='no-speech'&&!vx.heard&&!vx.text){vx.retries++;if(vx.retries>10)return _vxShowResult()}
+      else vx.retries=0;
+      vx.err='';vx.restartT=setTimeout(()=>{if(vx.rec!==rec||vx.state!=='on'||vx.stopping)return;vx.rec=null;run()},180)};
+    vx.wd=setTimeout(()=>{if(vx.rec===rec&&!vx.started)vxStatus('Allow microphone access if prompted…')},1800);
+    try{rec.start()}catch(e){vx.rec=null;return vxErr(vxErrMsg(e&&e.name==='NotAllowedError'?'not-allowed':'',false))}};
+  run();
+  clearInterval(vx.iv);vx.iv=setInterval(()=>{if(vx.state!=='on'){clearInterval(vx.iv);return}vxTick()},500)}
 
 /* ---------- mobile number lookup ---------- */
 function lookup(px,raw){

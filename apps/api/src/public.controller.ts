@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { z } from 'zod';
 import { canSendCodes, cfg } from './config';
@@ -35,6 +36,38 @@ const QRMSG: Record<string, Record<string, (m: any, ev: any) => string>> = {
   },
 };
 const TRIGGER: Record<string, string> = { tocollect: 'C5', pending: 'C6', verified: 'C7' };
+
+const TTS_LANG: Record<string, string> = {
+  ta: 'ta', en: 'en-IN', hi: 'hi', te: 'te', ml: 'ml', kn: 'kn', mr: 'mr', gu: 'gu', bn: 'bn', pa: 'pa',
+};
+const TTS_CACHE_MAX = 120;
+const ttsCache = new Map<string, Buffer>();
+
+function splitTtsText(text: string, maxLen = 160): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+  const out: string[] = [];
+  let rest = clean;
+  while (rest.length > maxLen) {
+    const win = rest.slice(0, maxLen);
+    let cut = Math.max(win.lastIndexOf('. '), win.lastIndexOf('! '), win.lastIndexOf('? '), win.lastIndexOf('। '));
+    if (cut > maxLen * 0.3) cut += 1;
+    else {
+      cut = Math.max(win.lastIndexOf(', '), win.lastIndexOf('; '), win.lastIndexOf(' - '), win.lastIndexOf(' – '));
+      if (cut > maxLen * 0.3) cut += 1;
+      else {
+        cut = win.lastIndexOf(' ');
+        if (cut <= 0) cut = maxLen;
+      }
+    }
+    const piece = rest.slice(0, cut).trim();
+    if (piece) out.push(piece);
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
 
 @Controller('api/public')
 @UseGuards(ThrottlerGuard)
@@ -78,6 +111,50 @@ export class PublicController {
     if (!ev) return { event: null };
     const a = await this.prisma.account.findUnique({ where: { id: ev.accountId } });
     return { event: this.publicEvent(ev), account: a ? this.publicAccount(a) : null };
+  }
+
+  /** Speaks text in Tamil and other Indian languages when the device has no matching TTS voice. */
+  @Get('tts')
+  async tts(@Query('lang') lang: string, @Query('text') text: string, @Res() res: Response) {
+    const key = String(lang || '').toLowerCase().slice(0, 2);
+    const tl = TTS_LANG[key];
+    const q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (!tl || !q) return res.status(400).json({ error: 'Unsupported language or empty text.' });
+    const cacheKey = `${tl}:${q}`;
+    let audio = ttsCache.get(cacheKey);
+    if (audio) {
+      ttsCache.delete(cacheKey);
+      ttsCache.set(cacheKey, audio);
+    } else {
+      const parts = splitTtsText(q);
+      const bufs: Buffer[] = [];
+      try {
+        for (const part of parts) {
+          const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(part)}`;
+          const r = await fetch(url, {
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!r.ok) return res.status(503).json({ error: 'Voice service unavailable.' });
+          const ct = r.headers.get('content-type') || '';
+          if (!ct.includes('audio')) return res.status(503).json({ error: 'Voice service unavailable.' });
+          bufs.push(Buffer.from(await r.arrayBuffer()));
+        }
+      } catch {
+        return res.status(503).json({ error: 'Voice service unavailable.' });
+      }
+      audio = Buffer.concat(bufs);
+      if (!audio.length) return res.status(503).json({ error: 'Voice service unavailable.' });
+      if (ttsCache.size >= TTS_CACHE_MAX) {
+        const oldest = ttsCache.keys().next().value;
+        if (oldest) ttsCache.delete(oldest);
+      }
+      ttsCache.set(cacheKey, audio);
+    }
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Content-Length', String(audio.length));
+    return res.status(200).send(audio);
   }
 
   /** C8. The guest's code counts towards the family's monthly messages. */

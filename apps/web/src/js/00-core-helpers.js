@@ -200,18 +200,60 @@ function voiceLines(lang,d){const n=d.name,a=String(Math.round(d.amt)),e=d.ev,wa
    or:`ନମସ୍କାର ${n}! ${e} ଉତ୍ସବକୁ ଆସିଥିବାରୁ ଧନ୍ୟବାଦ। ଆପଣଙ୍କ ${a} ଟଙ୍କାର ମୋଇ ${wait||coll?'ପଞ୍ଜିକୃତ ହୋଇଛି':'ମିଳିଛି'}। ଆପଣଙ୍କ ସ୍ନେହ ଓ ଆଶୀର୍ବାଦ ପାଇଁ ଧନ୍ୟବାଦ!`};
   if(d.item){const cur={ta:`${a} ரூபாய்`,en:`${a} rupees`,hi:`${a} रुपये का`,te:`${a} రూపాయల`,ml:`${a} രൂപ`,kn:`${a} ರೂಪಾಯಿ`,mr:`${a} रुपयांची`,gu:`${a} રૂપિયાની`,bn:`${a} টাকার`,pa:`${a} ਰੁਪਏ ਦੀ`,or:`${a} ଟଙ୍କାର`};Object.keys(T).forEach(k=>{T[k]=T[k].replace(cur[k]+' ',d.item+' ').replace(cur[k],d.item).replace(/ (in cash|by UPI|online) has/,' has')});Object.keys(T).forEach(k=>{T[k]=T[k].replace(/ {2,}/g,' ')})}
   return [[lang,T[lang]||T.en]]}
-function pickVoice(code){const vs=speechSynthesis.getVoices(),loc=VLOC[code].toLowerCase(),list=vs.filter(v=>v.lang.replace('_','-').toLowerCase()===loc);const all=list.length?list:vs.filter(v=>v.lang.toLowerCase().startsWith(code));if(!all.length)return null;const ti=Math.max(0,VTONES.findIndex(t=>t[0]===speakTone));return all[ti%all.length]}
-/* speaks the lines; returns language codes that have no voice installed on this device */
-function speakLines(lines){
-  if(!('speechSynthesis' in window)){toast('This browser can’t speak. Try Chrome on Android or a desktop browser.','bad');return null}
-  speechSynthesis.cancel();const loaded=speechSynthesis.getVoices().length>0,miss=[];
-  lines.forEach(([code,text])=>{const v=pickVoice(code);if(!v&&loaded&&code!=='en'){miss.push(code);return}
-    const u=new SpeechSynthesisUtterance(text);u.lang=VLOC[code];if(v)u.voice=v;const tn=toneOf(speakTone);u.rate=tn[2];u.pitch=tn[3];u.volume=1;speechSynthesis.speak(u)});
-  return miss}
+function pickVoice(code){if(!('speechSynthesis' in window))return null;const vs=speechSynthesis.getVoices(),loc=VLOC[code].toLowerCase(),list=vs.filter(v=>v.lang.replace('_','-').toLowerCase()===loc);const all=list.length?list:vs.filter(v=>v.lang.toLowerCase().startsWith(code));if(!all.length)return null;const ti=Math.max(0,VTONES.findIndex(t=>t[0]===speakTone));return all[ti%all.length]}
+const TTS_OK={ta:1,en:1,hi:1,te:1,ml:1,kn:1,mr:1,gu:1,bn:1,pa:1};
+let _mpAudio=null,_mpUtt=[],_mpSpeakSeq=0,_mpSpeakT=null;
+function stopSpeech(){_mpSpeakSeq++;clearTimeout(_mpSpeakT);if(_mpAudio){try{_mpAudio.pause();_mpAudio.removeAttribute('src');_mpAudio.load()}catch(_){}_mpAudio=null}_mpUtt=[];try{if('speechSynthesis' in window)speechSynthesis.cancel()}catch(_){}}
+function _mpWaitVoices(cb){if(!('speechSynthesis' in window))return cb();if(speechSynthesis.getVoices().length>0)return cb();let done=false;const go=()=>{if(done)return;done=true;try{speechSynthesis.removeEventListener('voiceschanged',go)}catch(_){}cb()};try{speechSynthesis.addEventListener('voiceschanged',go)}catch(_){}setTimeout(go,250)}
+function _mpSpeakDevice(code,text,v,tn,seq,onErr){if(!('speechSynthesis' in window))return onErr&&onErr();if(seq!==_mpSpeakSeq)return;
+  const go=()=>{if(seq!==_mpSpeakSeq)return;try{speechSynthesis.resume&&speechSynthesis.resume()}catch(_){}
+    const u=new SpeechSynthesisUtterance(text);u.lang=VLOC[code]||code;if(v)u.voice=v;u.rate=tn[2];u.pitch=tn[3];u.volume=1;
+    u.onerror=e=>{if(seq!==_mpSpeakSeq)return;if(e&&(e.error==='canceled'||e.error==='interrupted'))return;if(onErr)onErr()};
+    u.onend=()=>{if(seq===_mpSpeakSeq)_mpUtt=[]};_mpUtt=[u];try{speechSynthesis.speak(u)}catch(_){if(onErr)onErr()}};
+  const busy=(()=>{try{return speechSynthesis.speaking||speechSynthesis.pending}catch(_){return false}})();
+  if(busy){try{speechSynthesis.cancel()}catch(_){}_mpSpeakT=setTimeout(go,60)}else go()}
+function _mpPlayQueue(items,tn,seq,onFail){if(seq!==_mpSpeakSeq||!items.length)return;
+  const [code,text]=items[0];
+  if(!TTS_OK[code])return onFail&&onFail(code,'unsupported');
+  const url=`/api/public/tts?lang=${encodeURIComponent(code)}&text=${encodeURIComponent(text.slice(0,500))}`;
+  const a=new Audio();a.preload='auto';a.playbackRate=Math.max(0.78,Math.min(1.22,tn[2]||1));a.volume=1;a.src=url;_mpAudio=a;
+  let failed=false;const fail=why=>{if(failed||seq!==_mpSpeakSeq)return;failed=true;if(_mpAudio===a)_mpAudio=null;if(onFail)onFail(code,why)};
+  a.onerror=()=>fail('network');
+  a.onended=()=>{if(seq!==_mpSpeakSeq)return;if(_mpAudio===a)_mpAudio=null;if(items.length>1)_mpPlayQueue(items.slice(1),tn,seq,onFail)};
+  const p=a.play();if(p&&typeof p.catch==='function')p.catch(err=>{if(err&&err.name==='NotAllowedError')fail('autoplay');else if(err&&err.name==='AbortError')return;else fail('network')})}
+/* speaks the lines using the device voice when available, or server TTS when the device lacks that language */
+function speakLines(lines,onFallback){
+  if(!lines||!lines.length)return [];
+  stopSpeech();const seq=_mpSpeakSeq,tn=toneOf(speakTone);
+  const hasSS='speechSynthesis' in window;
+  _mpWaitVoices(()=>{if(seq!==_mpSpeakSeq)return;
+    const loaded=hasSS&&speechSynthesis.getVoices().length>0;
+    let prefAll=false;const needTts=[],useDev=[];
+    lines.forEach(([code,text])=>{const v=hasSS?pickVoice(code):null;
+      let pref='';try{pref=localStorage.getItem('mp-voice-'+code)||''}catch(_){}
+      if(pref&&v){prefAll=true;useDev.push([code,text,v])}
+      else if(v)useDev.push([code,text,v]);
+      else if(code==='en'&&hasSS)useDev.push([code,text,null]);
+      else needTts.push([code,text])});
+    if(needTts.length){
+      const runTts=()=>_mpPlayQueue(needTts,tn,seq,(code,why)=>{
+        if(why==='autoplay'){toast('Tap “Speak again” to hear the voice.','bad');return}
+        if(onFallback)onFallback(code);
+        else if(hasSS)toast(`No ${LSHORT[code]||code} voice on this device and online voice is unavailable. Check internet or add it in Text-to-speech settings.`,'bad')});
+      if(useDev.length){const [c,t,v]=useDev[0];_mpSpeakDevice(c,t,v,tn,seq,runTts)}else runTts();
+      return}
+    if(!hasSS){toast('This browser can’t speak. Try Chrome on Android or a desktop browser.','bad');return}
+    const playDev=i=>{if(i>=useDev.length||seq!==_mpSpeakSeq)return;const [c,t,v]=useDev[i];
+      _mpSpeakDevice(c,t,v,tn,seq,()=>{if(TTS_OK[c])_mpPlayQueue([[c,t]],tn,seq);else if(onFallback)onFallback(c)})};
+    if(useDev.length>1){try{speechSynthesis.cancel();speechSynthesis.resume&&speechSynthesis.resume()}catch(_){}
+      _mpUtt=useDev.map(([c,t,v])=>{const u=new SpeechSynthesisUtterance(t);u.lang=VLOC[c]||c;if(v)u.voice=v;u.rate=tn[2];u.pitch=tn[3];u.volume=1;return u});
+      _mpSpeakT=setTimeout(()=>{if(seq!==_mpSpeakSeq)return;_mpUtt.forEach(u=>speechSynthesis.speak(u))},60)}
+    else playDev(0)});
+  return []}
 const vData=(ev,m)=>({item:isItem(m)?itemTxt(m,voiceLang(ev)):'',name:nm(m,voiceLang(ev)),amt:m.amount,status:m.status,ev:ev.name,mode:m.mode});
-function speakMoi(lang,d,tone){speakTone=tone||'warm';const lines=voiceLines(lang,d).map(([l,t])=>[l,toneText(l,d,speakTone,t)]),miss=speakLines(lines);if(miss===null)return;
-  if(miss.length){if(!lines.some(l=>l[0]==='en'))speakLines(voiceLines('en',d).map(([l,t])=>[l,toneText(l,d,speakTone,t)]));
-    toast(`No ${LSHORT[miss[0]]} voice on this device, so it spoke in English. Add it in the phone’s Text-to-speech settings.`,'bad')}}
+function speakMoi(lang,d,tone){speakTone=tone||'warm';const lines=voiceLines(lang,d).map(([l,t])=>[l,toneText(l,d,speakTone,t)]);
+  speakLines(lines,missCode=>{if(!lines.some(l=>l[0]==='en'))speakLines(voiceLines('en',d).map(([l,t])=>[l,toneText(l,d,speakTone,t)]));
+    toast(`No ${LSHORT[missCode]||missCode} voice on this device and online voice is unavailable, so it spoke in English.`,'bad')})}
 function announce(ev,m){const c=voiceCfg(ev);if(!c.on||c.acts.moi===0||deviceMute||!feat('voice',ev))return;speakMoi(voiceLang(ev),vData(ev,m),c.tone)}
 /* short spoken confirmations for other work at the counter */
 const VTXT={

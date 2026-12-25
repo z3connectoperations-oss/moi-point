@@ -1328,8 +1328,10 @@ body.ev-void form[data-form="paySet"]{pointer-events:none;opacity:.6}
 .vx-mic{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;background:var(--primary);color:#FFFFFF;flex:none;box-shadow:0 8px 20px -8px var(--primary)}
 .vx-side{display:flex;flex-direction:column;align-items:flex-end;gap:6px}.vx-eg{color:var(--muted);font-size:.76rem}
 @media(max-width:620px){.vx-side{align-items:flex-start;width:100%}}
-.vx-wrap{position:relative;display:block;width:100%}.vx-wrap>input,.vx-wrap>.mob-in{padding-right:48px;width:100%;box-sizing:border-box}.vx-wrap>.amount-in{width:100%}.vx-wrap>.amount-in input{padding-right:52px!important}.vx-wrap>.mob-in input,.vx-wrap>.amount-in input{padding-right:44px}
+.vx-wrap{position:relative;display:block;width:100%}.vx-wrap>input,.vx-wrap>textarea,.vx-wrap>.mob-in{padding-right:48px;width:100%;box-sizing:border-box}.vx-wrap>.amount-in{width:100%}.vx-wrap>.amount-in input{padding-right:52px!important}.vx-wrap>.mob-in input,.vx-wrap>.amount-in input{padding-right:44px}
 .vx-f{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:var(--primary);background:color-mix(in srgb,var(--primary) 9%,transparent);z-index:2}
+.vx-f.vx-fta{top:10px;transform:none}
+.vx-warn{display:block;color:var(--bad,#C62828);font-size:.76rem;font-weight:600;margin-top:4px}
 .vx-f:hover{background:color-mix(in srgb,var(--primary) 18%,transparent)}
 .vx-flash{animation:vxf 1.4s ease}@keyframes vxf{0%{box-shadow:0 0 0 3px #1F9D55;background:#E7F7EE}100%{box-shadow:none}}
 .vx-sheet{position:fixed;inset:0;z-index:300;display:flex;align-items:flex-end;justify-content:center;background:rgba(14,12,40,.45);padding:16px}
