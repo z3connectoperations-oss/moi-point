@@ -146,7 +146,7 @@ const ACT={
   vxGo:b=>vxStart(b.dataset.px||'m',b.dataset.t||'all'),
   vxCancel:()=>vxClose(),
   vxDone:()=>vxFinish(),
-  vxType:()=>{const r=vx.rec;vx.rec=null;if(r){r.onresult=r.onerror=r.onend=null;try{r.abort()}catch(_){}}clearTimeout(vx.timer);clearTimeout(vx.wd);vxReview(vx.text||'');setTimeout(()=>{const t=document.getElementById('vxr_said');if(t){t.focus();t.setSelectionRange(t.value.length,t.value.length)}},50)},
+  vxType:()=>{vx.stopping=true;clearTimeout(vx.timer);clearTimeout(vx.wd);clearTimeout(vx.restartT);clearTimeout(vx.finishT);clearInterval(vx.iv);const r=vx.rec;vx.rec=null;if(r){r.onstart=r.onaudiostart=r.onspeechstart=r.onresult=r.onerror=r.onend=null;try{r.abort()}catch(_){}}vxReview(vx.text||'');setTimeout(()=>{const t=document.getElementById('vxr_said');if(t){t.focus();t.setSelectionRange(t.value.length,t.value.length)}},50)},
   vxUseFound:()=>{const g=vx.found;if(!g)return;const al=document.getElementById('m_alt'),lg=al&&al.dataset.lg;[['name',g.name],['place',g.place],['des',g.des],['native',g.alt&&lg&&g.alt[lg]]].forEach(([k,v])=>{const el=document.getElementById('vxr_'+k);if(el&&v)el.value=v});if(g.rel){const r=document.getElementById('vxr_rel');if(r)r.value=g.rel}},
   vxgGo:b=>vxgStart(b.closest('form')),
   vxgNext:()=>{vxgSave();vxStopEngine();vxg.i++;vxgStep()},
@@ -270,7 +270,7 @@ const ACT={
   voiceTest:b=>{const px=b.dataset.px,f=b.closest('form');const vl=f.querySelector('#'+px+'vlang').value,lg=f.querySelector('#'+px+'lang'),rl=lg?lg.value:UIL,en=f.querySelector('#'+px+'name'),ts=f.querySelector('#'+px+'vtone');
     if(b.dataset.tone&&ts){ts.value=b.dataset.tone;f.querySelectorAll('.tone').forEach(x=>x.classList.toggle('on',x===b))}
     speakMoi(vl==='same'?rl:vl,{name:'Kaviya',amt:5001,status:'received',mode:'cash',ev:(en&&en.value.trim())||'Kavi Birthday Function'},ts?ts.value:'warm')},
-  muteToggle:()=>{deviceMute=!deviceMute;try{localStorage.setItem('moipoint-mute',deviceMute?'1':'0')}catch(e){}if(deviceMute&&'speechSynthesis' in window)speechSynthesis.cancel();toast(deviceMute?'Voice muted on this device':'Voice on for this device');render()},
+  muteToggle:()=>{deviceMute=!deviceMute;try{localStorage.setItem('moipoint-mute',deviceMute?'1':'0')}catch(e){}if(deviceMute)stopSpeech();toast(deviceMute?'Voice muted on this device':'Voice on for this device');render()},
   rlang:b=>{const md=$('.md');const top=md?md.scrollTop:0;const cur=document.querySelector('[data-act="rfmt"].on');receiptModal(b.dataset.id,b.dataset.l,cur?cur.dataset.f:null);const n=$('.md');if(n)n.scrollTop=top},
   copyText:b=>copy(b.dataset.text,'Link'),
   moiEdit:b=>moiEdit(b.dataset.id),
@@ -415,10 +415,19 @@ const FORMS={
   lLead:f=>{closeModal();lSaveLead(f,'ll_',f.dataset.kind)},
   lDemo:f=>lSaveLead(f,'ld_','demo'),
   lOtp:f=>lOtpCheck(f),
-  vxFill:f=>{const v=k=>{const el=f.querySelector('#vxr_'+k);return el?el.value.trim():null},o={};['mobile','name','native','place','des','rel','amount','mode'].forEach(k=>{const x=v(k);if(x!=null)o[k]=x});
-    if(o.mobile&&!mobOk(normMob(o.mobile)))return bad(f,'vxr_mobile',MOBERR);if(o.amount&&!(+o.amount>0))return bad(f,'vxr_amount','Amount should be a number');
-    if(vx.target==='all'&&!o.name&&!o.amount&&!o.mobile)return bad(f,'vxr_said','Nothing to fill yet. Speak again or type the entry.');
-    const px=vx.px||'m';vxClose();vxApply(px,o);toast('Filled in. Check and save.','good');const first=document.getElementById(px+'_'+(o.name?'name':'amount'));if(first)first.scrollIntoView({block:'center',behavior:'smooth'})},
+  vxFill:f=>{const v=k=>{const el=f.querySelector('#vxr_'+k);return el?el.value.trim():null},o={};['mobile','name','native','place','des','rel','addr','amount','grams','item','qty','est','mode'].forEach(k=>{const x=v(k);if(x!=null)o[k]=x});
+    if(o.mobile){const d=o.mobile.replace(/\D/g,'');if(d.length!==10||!mobOk(d))return bad(f,'vxr_mobile',d.length!==10?`Mobile number must be exactly 10 digits (got ${d.length} digits).`:MOBERR);o.mobile=d}
+    if(vx.target==='mobile'&&!o.mobile)return bad(f,'vxr_mobile','Mobile number must be exactly 10 digits (starts with 6, 7, 8 or 9).');
+    if(o.name&&/\d/.test(o.name))return bad(f,'vxr_name','Name can contain letters only — no numbers.');
+    if(o.native&&/\d/.test(o.native))return bad(f,'vxr_native','Name can contain letters only — no numbers.');
+    if(o.place&&/\d/.test(o.place))return bad(f,'vxr_place','Place can contain letters only — no numbers.');
+    if(o.des&&/\d/.test(o.des))return bad(f,'vxr_des','Designation can contain letters only — no numbers.');
+    if(o.amount&&!(+o.amount>0))return bad(f,'vxr_amount','Amount should be a positive number.');
+    if(o.grams&&!(+o.grams>0))return bad(f,'vxr_grams','Weight should be a positive number.');
+    if(o.qty&&!(Number.isInteger(+o.qty)&&+o.qty>=1))return bad(f,'vxr_qty','Quantity should be a whole number (1 or more).');
+    if(o.est&&!(+o.est>0))return bad(f,'vxr_est','Estimated value should be a positive number.');
+    if(vx.target==='all'&&!o.name&&!o.amount&&!o.mobile&&!o.addr)return bad(f,'vxr_said','Nothing to fill yet. Speak again or type the entry.');
+    const px=vx.px||'m';vxClose();vxApply(px,o);toast('Filled in. Check and save.','good');const first=document.getElementById(px+'_'+(o.name?'name':o.addr?'addr':o.grams?'grams':o.item?'item':'amount'));if(first)first.scrollIntoView({block:'center',behavior:'smooth'})},
   guestAdd:f=>{const v=id=>{const el=f.querySelector('#ga_'+id);return el?el.value.trim():''},mob=normMob(v('mobile')),name=v('name');if(mob&&!mobOk(mob))return bad(f,'ga_mobile',MOBERR);if(!name)return bad(f,'ga_name','Enter the guest’s name');
     const all=guestBook(me.acc).filter(g=>g.entries.length||g.gid),old=ga.key?all.find(g=>g.key===ga.key):null,key=gKey(mob,name);
     const clash=all.find(g=>g.key===key&&g.key!==ga.key&&!g.hidden);if(clash)return bad(f,mob?'ga_mobile':'ga_name',mob?`${clash.name} already has this number in your guest list. A guest can be added only once.`:`${clash.name} is already in your guest list without a number. Add their mobile number, or edit that guest.`);
